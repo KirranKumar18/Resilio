@@ -5,6 +5,7 @@ import type { Category } from '../types';
 const CATEGORIES: Category[] = ['All', 'Desk', 'Drinkware', 'Carry'];
 
 interface HeaderProps {
+  preview?: boolean;
   activeCategory: Category;
   onSelectCategory: (category: Category) => void;
   searchQuery: string;
@@ -14,6 +15,7 @@ interface HeaderProps {
 }
 
 export function Header({
+  preview,
   activeCategory,
   onSelectCategory,
   searchQuery,
@@ -24,6 +26,7 @@ export function Header({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    if (preview) return;
     function handleKeyDown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
