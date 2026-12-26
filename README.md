@@ -1,4 +1,6 @@
-# Resilio e-commerce demo
+# Resilio distributed systems lab
+
+Open the [Fault lab](https://qhxgmluy4ilebprnyhf4hs2tnu0tzwxv.lambda-url.ap-south-1.on.aws/monitor/fault-lab) to run isolated simulations, or [Nodes & traffic](https://qhxgmluy4ilebprnyhf4hs2tnu0tzwxv.lambda-url.ap-south-1.on.aws/monitor#cloud-nodes) for real AWS checks. See [failure coverage and operating limits](infra/FAULT-LAB.md) before testing.
 
 Cloud Phase 1 runs two Docker application servers in different Mumbai Availability Zones. The dashboard shows real cloud health, browser render completion, per-zone test traffic, server failure controls and a four-hour session timer. See [the deployment guide](infra/PHASE1-README.md). The separate laptop Kubernetes deployment is paused; its configuration is preserved in `k8s/` for later use.
 
@@ -12,7 +14,7 @@ Monitoring: https://ap-south-1.console.aws.amazon.com/cloudwatch/home?region=ap-
 
 Custom dashboard: https://zqz0qajvzc.execute-api.ap-south-1.amazonaws.com/monitor
 
-The AWS dashboard password is stored locally in `.deploy/dashboard-access.txt`. It is separate from your AWS credentials. The monitoring Lambda reads CloudWatch metrics, alarm states and history. Its authenticated `/api/lab` route controls only the lab session and the two tagged EC2 servers through a dedicated controller. The cloud server graph checks actual app responses; CloudWatch charts can lag by several minutes. Browser polling pauses while the tab is hidden; the AWS shutdown watchdog continues independently. Authenticated reads consume metered AWS API requests.
+The AWS dashboard password is stored locally in `.deploy/dashboard-access.txt`. It is separate from your AWS credentials. The monitoring Lambda reads CloudWatch metrics, alarm states and history. Its authenticated `/api/lab` route controls the lab session, two tagged EC2 servers, traffic tests and isolated simulations through a dedicated controller. CloudWatch charts can lag by several minutes. Browser polling pauses while the tab is hidden. The AWS shutdown watchdog continues independently. Authenticated reads consume metered AWS API requests.
 
 For a local Docker deployment:
 

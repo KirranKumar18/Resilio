@@ -294,5 +294,37 @@
     "tried": "Check the recovered marker on the private Zone B database after RDS showed it as available.",
     "cause": "The router's PostgreSQL connection timed out. The cause of the brief timeout was not confirmed.",
     "solution": "The controller retried and verified the restored marker. Checkout then saved a synthetic order in Zone B, returned the same receipt on retry, and confirmed the test order was absent from the primary."
+  },
+  {
+    "id": "RES-038",
+    "date": "26 December 2026",
+    "title": "An API failure could make PostgreSQL look down",
+    "tried": "Use the storefront health check to identify which service failed.",
+    "cause": "The dashboard marked both the API and database unavailable whenever the API check failed. A router or server failure alone could produce that result.",
+    "solution": "Show the database as unconfirmed when evidence is missing. The watchdog now checks SQL separately during active sessions. The deployed check reached PostgreSQL."
+  },
+  {
+    "id": "RES-039",
+    "date": "26 December 2026",
+    "title": "A server drill could end before the app was ready",
+    "tried": "Restore a stopped server and clear its failure from the dashboard.",
+    "cause": "The controller treated a running EC2 instance or a manual start request as proof that the application was ready.",
+    "solution": "Keep the fault open until the application passes its database readiness check. A regression test confirmed that a running server with a failed probe stays out of the test traffic pool."
+  },
+  {
+    "id": "RES-040",
+    "date": "26 December 2026",
+    "title": "A new restore could reuse the previous checkout settings",
+    "tried": "Start a marker-only restore after a checkout drill.",
+    "cause": "The controller merged new job details with the old record. Checkout flags and results could carry over.",
+    "solution": "Keep only the previous version number for safe updates. A regression test verified that the next restore begins without an order or checkout flags."
+  },
+  {
+    "id": "RES-041",
+    "date": "26 December 2026",
+    "title": "The AWS connector could not read server inventory",
+    "tried": "Check the current Mumbai server state before updating the dashboard.",
+    "cause": "EC2 returned AuthFailure on the connector request. The reason for the rejected credentials was not confirmed.",
+    "solution": "Used the authenticated lab controller to check both server states and application probes. Both passed. The connector could deploy and verify Lambda code, but its direct EC2 access remains unverified."
   }
 ]
