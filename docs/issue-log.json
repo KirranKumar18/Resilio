@@ -286,5 +286,13 @@
     "tried": "Find the Resilio commit history to publish with the current source.",
     "cause": "The project folder had no Git metadata, and no Resilio repository was found in the connected GitHub account.",
     "solution": "Initialized Git from the current source. Private working files and generated outputs are ignored. An older repository or Git bundle is needed to recover any previous commit history."
+  },
+  {
+    "id": "RES-037",
+    "date": "26 December 2026",
+    "title": "The first connection to the checkout recovery copy timed out",
+    "tried": "Check the recovered marker on the private Zone B database after RDS showed it as available.",
+    "cause": "The router's PostgreSQL connection timed out. The cause of the brief timeout was not confirmed.",
+    "solution": "The controller retried and verified the restored marker. Checkout then saved a synthetic order in Zone B, returned the same receipt on retry, and confirmed the test order was absent from the primary."
   }
 ]
