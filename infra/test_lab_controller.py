@@ -145,5 +145,21 @@ class ShutdownTests(unittest.TestCase):
             self.assertEqual(json.loads(call.call_args.kwargs['Payload']),{'__drill':True,'scenario':'lag','zone':'ap-south-1a'})
         self.assertEqual(self.table.item['version'],1)
         self.assertFalse(self.ec2.stopped or self.ec2.started or self.db.starts or self.db.stops)
+    def test_experiment_checks_session_and_releases_traffic_lease(self):
+        payload={'action':'trace','zone':'ap-south-1a','mode':'live','fault':True,'traceId':'a'*32}
+        self.assertIn('error',self.lab.handler(payload,None))
+        self.active()
+        self.assertIn('error',self.lab.handler(payload,None))
+        self.assertFalse(self.table.lease)
+        self.tick()
+        with patch.object(self.probe,'invoke',side_effect=RuntimeError('timeout')):
+            with self.assertRaises(RuntimeError):self.lab.handler(payload,None)
+        self.assertEqual(self.table.lease['expiresAt'],1000)
+        self.table.lease={'expiresAt':1010}
+        self.assertIn('error',self.lab.handler(payload,None))
+        with patch.object(self.probe,'invoke',return_value={'Payload':io.BytesIO(json.dumps({'traceId':payload['traceId']}).encode())}):
+            result=self.lab.handler({**payload,'mode':'demo'},None)
+            self.assertIn('controllerMs',result)
+        self.assertEqual(self.table.lease,{'expiresAt':1010})
 
 if __name__=='__main__':unittest.main()

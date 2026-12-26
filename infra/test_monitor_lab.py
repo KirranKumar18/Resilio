@@ -22,6 +22,16 @@ class MonitorLabTests(unittest.TestCase):
         return {'rawPath':'/api/lab','requestContext':{'http':{'method':method}},'headers':{'origin':'https://example.test','content-type':'application/json',**({'authorization':'Bearer test-token-which-is-long-enough'} if authorized else {})},'body':json.dumps(body or {})}
     def test_unauthenticated_cannot_control_servers(self):
         self.assertEqual(self.m.handler(self.event({'action':'start'},False),None)['statusCode'],401);self.assertFalse(self.sent)
+    def test_experiment_envelope(self):
+        payload={'action':'trace','zone':'ap-south-1a','mode':'live','fault':True}
+        self.assertEqual(self.m.handler(self.event(payload,False),None)['statusCode'],401)
+        for bad in [{'mode':'other'},{'zone':'other'},{'fault':1}]:
+            self.assertEqual(self.m.handler(self.event({**payload,**bad}),None)['statusCode'],400)
+        self.assertFalse(self.sent)
+        self.assertEqual(self.m.handler(self.event({**payload,'host':'foreign','traceId':'fake'}),None)['statusCode'],502)
+        sent=self.sent[-1]
+        self.assertEqual(len(sent.pop('traceId')),32)
+        self.assertEqual(sent,payload)
     def test_drill_whitelist_authentication_and_input_filter(self):
         payload={'action':'drill','scenario':'crash','zone':'ap-south-1a'}
         self.assertEqual(self.m.handler(self.event(payload,False),None)['statusCode'],401)

@@ -33,6 +33,7 @@ export function nodeRequest(node, path, method = 'GET', body = '', headers = {},
   return new Promise((resolve, reject) => {
     const req = request({ host: node.ip, port: 3001, path, method, headers: {
       'content-type': 'application/json', ...(headers['idempotency-key'] ? { 'idempotency-key': headers['idempotency-key'] } : {}),
+      ...(headers.traceparent && /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/.test(headers.traceparent) ? {traceparent: headers.traceparent} : {}),
       ...(body ? { 'content-length': Buffer.byteLength(body) } : {}),
     }, timeout }, res => {
       const chunks = []; let length = 0;

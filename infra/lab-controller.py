@@ -172,12 +172,49 @@ def start_resources(state, fleet):
         if all(n['healthy'] for n in health['nodes']): return {**state, 'status':'running'}
     return state
 
+def experiment(event, state, now):
+    live = event['mode'] == 'live'
+    if live:
+        if state.get('status') != 'running' or now + 30 >= state.get('deadline',0):
+            return {'error':'Live reads need an active session. Choose isolated data or start Nodes & traffic.'}
+        watch = state.get('watch') or {}
+        if state.get('fault') or now - watch.get('at',0) >= 150 or watch.get('findings') or not watch.get('sql',{}).get('connected'):
+            return {'error':'Wait for a fresh healthy watchdog check or use isolated data.'}
+        lease = uuid.uuid4().hex
+        try:
+            table.put_item(Item={'pk':'traffic-lease','token':lease,'expiresAt':now+30},
+                           ConditionExpression='attribute_not_exists(pk) OR expiresAt <= :now',
+                           ExpressionAttributeValues={':now':now})
+        except Exception:
+            return {'error':'Live traffic lease unavailable. Wait for the current test to finish.'}
+    try:
+        began = time.monotonic()
+        payload = {k:event[k] for k in ('action','mode','zone','fault','traceId')}
+        response = functions.invoke(FunctionName=os.environ['ROUTER_FUNCTION'],
+                                    Payload=json.dumps({'__experiment':True,**payload}).encode())
+        body = json.loads(response['Payload'].read())
+        if response.get('FunctionError') or body.get('traceId') != payload['traceId']:
+            return {'error':'Experiment unavailable. No result was confirmed.'}
+        body['controllerMs'] = round((time.monotonic()-began)*1000, 2)
+        print(json.dumps({'event':'lab_controller','traceId':payload['traceId'],'ms':body['controllerMs']}))
+        return body
+    finally:
+        if live:
+            try:
+                table.put_item(Item={'pk':'traffic-lease','token':lease,'expiresAt':int(time.time())},
+                               ConditionExpression='#token = :token',ExpressionAttributeNames={'#token':'token'},
+                               ExpressionAttributeValues={':token':lease})
+            except Exception:
+                print(json.dumps({'event':'traffic_lease_release_error'}))
+
 def handler(event, context):
     now = int(time.time())
     current = table.get_item(Key={'pk':'session'}, ConsistentRead=True).get('Item', {})
     current = json.loads(json.dumps(current, default=lambda n: int(n)))
     state = {k:v for k,v in current.items() if k!='pk'}
     action = event.get('action', 'tick')
+    if action == 'trace':
+        return experiment(event, state, now)
     if action == 'drill':
         payload = {'__drill': True, 'scenario':event.get('scenario'), 'zone':event.get('zone')}
         result = functions.invoke(FunctionName=os.environ['ROUTER_FUNCTION'], Payload=json.dumps(payload).encode())

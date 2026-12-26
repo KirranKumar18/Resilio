@@ -16,6 +16,10 @@ export async function handler(event, context) {
   const start = Date.now();
   const method = event.requestContext?.http?.method || event.httpMethod;
   const path = event.rawPath || event.path;
+  if (event.__experiment === true && !method && !event.requestContext) {
+    const { experiment } = await import('./experiments.mjs');
+    return experiment(event);
+  }
   if (event.__labProbe === true && !method) {
     const [nodes, database] = await Promise.all([inspectNodes(), event.database ? databaseProbe() : undefined]);
     return { nodes, database };

@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import time
+import uuid
 import urllib.request
 import boto3
 from concurrent.futures import ThreadPoolExecutor
@@ -246,9 +247,16 @@ def handler(event, context):
                 if len(raw) > 2048 or not headers.get('content-type', '').startswith('application/json'):
                     return reply(400, {'error': 'Send a small JSON lab action.'}, origin)
                 action = json.loads(raw)
-                if not isinstance(action, dict) or action.get('action') not in ['start','stop','fault','restore','traffic','drill']:
+                if not isinstance(action, dict) or action.get('action') not in ['start','stop','fault','restore','traffic','drill','trace']:
                     return reply(400, {'error': 'Unsupported lab action.'}, origin)
-                if action['action'] == 'drill':
+                if action['action'] == 'trace':
+                    if (action.get('zone') not in ('ap-south-1a','ap-south-1b') or
+                            action.get('mode') not in ('demo','live') or type(action.get('fault')) is not bool):
+                        return reply(400, {'error':'Invalid experiment settings.'}, origin)
+                    action = {k:action[k] for k in ('action','zone','mode','fault')}
+                    action['traceId'] = uuid.uuid4().hex
+                    began = time.monotonic()
+                elif action['action'] == 'drill':
                     if action.get('zone') not in ['ap-south-1a', 'ap-south-1b'] or action.get('scenario') not in (
                             'crash','overload','bad-release','flapping','limited','timeout','reset','partition','blackout',
                             'deadlock','serialization','persistent','pool','read-only','full','switch','split-brain',
@@ -268,6 +276,13 @@ def handler(event, context):
             body = json.loads(invocation['Payload'].read())
             if invocation.get('FunctionError'):
                 return reply(409, {'error': 'Lab action could not complete. Refresh health and try again; the AWS watchdog continues to enforce shutdown.'}, origin)
+            if action['action'] == 'trace':
+                if body.get('error'):
+                    return reply(409, {'error':body['error']}, origin)
+                if body.get('traceId') != action['traceId']:
+                    return reply(502, {'error':'Experiment trace could not be verified.'}, origin)
+                body['monitorMs'] = round((time.monotonic()-began)*1000, 2)
+                print(json.dumps({'event':'lab_monitor','traceId':action['traceId'],'ms':body['monitorMs']}))
             return reply(200, body, origin)
         except (ValueError, TypeError):
             return reply(400, {'error': 'Invalid lab action.'}, origin)
