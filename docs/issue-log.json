@@ -326,5 +326,13 @@
     "tried": "Check the current Mumbai server state before updating the dashboard.",
     "cause": "EC2 returned AuthFailure on the connector request. The reason for the rejected credentials was not confirmed.",
     "solution": "Used the authenticated lab controller to check both server states and application probes. Both passed. The connector could deploy and verify Lambda code, but its direct EC2 access remains unverified."
+  },
+  {
+    "id": "RES-042",
+    "date": "26 December 2026",
+    "title": "The GitHub integration could not open the pull request",
+    "tried": "Open a pull request for the tested Mumbai fault lab branch.",
+    "cause": "GitHub returned HTTP 403 because the integration did not have access to that action.",
+    "solution": "Opened pull request 1 using the signed-in GitHub CLI. No integration permissions were changed."
   }
 ]
