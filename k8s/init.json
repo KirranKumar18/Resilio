@@ -1,0 +1,63 @@
+{
+  "apiVersion": "batch/v1",
+  "kind": "Job",
+  "metadata": {
+    "name": "resilio-init",
+    "namespace": "resilio"
+  },
+  "spec": {
+    "backoffLimit": 4,
+    "template": {
+      "metadata": {
+        "labels": {
+          "component": "init"
+        }
+      },
+      "spec": {
+        "automountServiceAccountToken": false,
+        "restartPolicy": "OnFailure",
+        "containers": [
+          {
+            "name": "init",
+            "image": "resilio-app:1.2.1",
+            "imagePullPolicy": "Never",
+            "command": [
+              "node",
+              "init-local.mjs"
+            ],
+            "env": [
+              {
+                "name": "PGHOST",
+                "value": "postgres"
+              },
+              {
+                "name": "DB_OWNER_PASSWORD_FILE",
+                "value": "/run/secrets/db_owner"
+              },
+              {
+                "name": "PGPASSWORD_FILE",
+                "value": "/run/secrets/db_app"
+              }
+            ],
+            "volumeMounts": [
+              {
+                "name": "credentials",
+                "mountPath": "/run/secrets",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "credentials",
+            "secret": {
+              "secretName": "resilio-credentials"
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+

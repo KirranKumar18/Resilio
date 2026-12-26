@@ -1,0 +1,290 @@
+[
+  {
+    "id": "RES-001",
+    "date": "Earlier project work",
+    "title": "CloudFront could not be created",
+    "tried": "Use CloudFront to deliver the public website.",
+    "cause": "AWS required account verification before allowing the distribution.",
+    "solution": "Used the public HTTPS Lambda address instead. CloudFront is still not deployed."
+  },
+  {
+    "id": "RES-002",
+    "date": "Earlier project work",
+    "title": "Database memory warning",
+    "tried": "Run the demo on the small AWS PostgreSQL database.",
+    "cause": "The database had little free memory and triggered the configured warning.",
+    "solution": "Kept the warning visible and limited the demonstration load. The database is still the small instance; a capacity upgrade has not been completed."
+  },
+  {
+    "id": "RES-003",
+    "date": "Earlier project work",
+    "title": "Kubernetes version did not match the laptop",
+    "tried": "Create the local cluster with the default kind Kubernetes image.",
+    "cause": "That newer version did not work with the Docker host's older cgroup setup.",
+    "solution": "Pinned the local cluster to Kubernetes 1.33.4 and checked that the nodes started."
+  },
+  {
+    "id": "RES-004",
+    "date": "Earlier project work",
+    "title": "Container image archive would not load",
+    "tried": "Export a Docker image and load it into the local Kubernetes nodes.",
+    "cause": "The export included image-manifest references that the loader could not find.",
+    "solution": "Exported the Linux AMD64 image explicitly, then loaded that archive into kind."
+  },
+  {
+    "id": "RES-005",
+    "date": "Earlier project work",
+    "title": "Secret folder conflicted with Kubernetes",
+    "tried": "Mount app secrets under the original /run/secrets location.",
+    "cause": "The mount conflicted with Kubernetes' service-account secret location.",
+    "solution": "Moved the app's Kubernetes secret mount to /etc/resilio-secrets."
+  },
+  {
+    "id": "RES-006",
+    "date": "Earlier project work",
+    "title": "Both website copies landed on one worker",
+    "tried": "Spread website copies with a preferred scheduling rule.",
+    "cause": "A preferred rule is a preference, so Kubernetes could still place both copies together during recovery.",
+    "solution": "Added a stricter topology-spread rule and verified one running copy on each worker."
+  },
+  {
+    "id": "RES-007",
+    "date": "Earlier project work",
+    "title": "Local nodes were offline",
+    "tried": "Read the local cluster's health.",
+    "cause": "Docker Desktop was stopped, so the local Kubernetes nodes were not running.",
+    "solution": "Started Docker and verified the three nodes and two website copies. The dashboard also marks old reports as stale."
+  },
+  {
+    "id": "RES-008",
+    "date": "21 December 2026",
+    "title": "Other AWS regions were blocked",
+    "tried": "Prepare Mumbai plus Virginia servers; also checked Singapore and Ireland.",
+    "cause": "The account's organization policy explicitly denied access in those additional regions. The account is on the Free plan and appears to use AWS's simplified account setup.",
+    "solution": "With the user's agreement, changed Phase 1 to two real servers in different Mumbai Availability Zones. International deployment remains deferred."
+  },
+  {
+    "id": "RES-009",
+    "date": "21 December 2026",
+    "title": "Initial account-permission advice was incomplete",
+    "tried": "Ask the user to contact a separate organization administrator.",
+    "cause": "I had not yet checked AWS's simplified account setup, which can create a management account on the owner's behalf.",
+    "solution": "Checked the account plan and AWS documentation, explained the advanced-features path, and agreed a Mumbai-only deployment to avoid requiring that conversion now."
+  },
+  {
+    "id": "RES-010",
+    "date": "21 December 2026",
+    "title": "CloudFormation could not read a private template URL",
+    "tried": "Validate a template using an ordinary private S3 URL.",
+    "cause": "The template fetch returned Access Denied.",
+    "solution": "Used a short-lived signed download URL. Template validation then passed without making the bucket public."
+  },
+  {
+    "id": "RES-011",
+    "date": "21 December 2026",
+    "title": "CloudFormation deployment token was rejected",
+    "tried": "Create the lab-controller stack, then retry with a fresh request.",
+    "cause": "CloudFormation reported that its security token was invalid. The exact reason its delegated credentials failed has not been confirmed.",
+    "solution": "Provisioned the intended resources through direct AWS API calls using narrow app/controller roles. The templates remain reference definitions; the live resources are tracked in a separate deployment inventory."
+  },
+  {
+    "id": "RES-012",
+    "date": "21 December 2026",
+    "title": "Proposed deployment role was too broad",
+    "tried": "Create a general CloudFormation execution role to solve the token problem.",
+    "cause": "Automatic approval review rejected the role-management, network and deletion permissions as broader than the user's deployment authorization.",
+    "solution": "Did not create that role. Used separate narrow roles for the app and the four-hour shutdown controller; no IAM-administration powers were added to those roles."
+  },
+  {
+    "id": "RES-013",
+    "date": "21 December 2026",
+    "title": "App bootstrap used the wrong package name",
+    "tried": "Install Docker and the AWS CLI while the two new servers started.",
+    "cause": "I used awscli2 as the package name. Amazon Linux expected awscli-2, so installation stopped before the app ran.",
+    "solution": "Corrected the package name and replaced only the two empty failed-bootstrap instances. Both replacement app servers now pass real HTTP and shared-database health checks."
+  },
+  {
+    "id": "RES-014",
+    "date": "21 December 2026",
+    "title": "Remote diagnostic command was denied",
+    "tried": "Use Systems Manager to read Docker status and app logs.",
+    "cause": "The command returned AccessDenied. The exact policy or service restriction responsible has not been identified.",
+    "solution": "Read the EC2 boot console instead, which exposed the package-name error. Did not open SSH or broaden the server's permissions to force the command through."
+  },
+  {
+    "id": "RES-015",
+    "date": "21 December 2026",
+    "title": "Replacing failed servers needed safety evidence",
+    "tried": "Terminate and recreate the two new servers after bootstrap failed.",
+    "cause": "Automatic approval review initially blocked termination because it could delete local disk data.",
+    "solution": "Verified that both were new lab instances with only disposable OS disks and had failed before the app started. The retry was approved with that evidence; the separate RDS database was untouched."
+  },
+  {
+    "id": "RES-016",
+    "date": "21 December 2026",
+    "title": "Router could not reach the running app servers",
+    "tried": "Read server health after Docker successfully started.",
+    "cause": "The existing router security group allowed outgoing database traffic only. It did not allow the new private app port, so health requests timed out.",
+    "solution": "Added an outgoing rule only to the app server security group on port 3001. Both real server health checks then passed."
+  },
+  {
+    "id": "RES-017",
+    "date": "21 December 2026",
+    "title": "Shutdown test collided with the background checker",
+    "tried": "Shorten the lab deadline temporarily to test automatic shutdown without waiting four hours.",
+    "cause": "The background checker updated the session first. The database correctly rejected my change because it was based on an older version.",
+    "solution": "Retried with a condition that checked the original active deadline and safely increased the version. The automatic checker then stopped both servers and PostgreSQL. A new normal session was started afterward; the four-hour limit remains unchanged."
+  },
+  {
+    "id": "RES-018",
+    "date": "21 December 2026",
+    "title": "Old dashboard labels described the previous setup",
+    "tried": "Review the dashboard after adding the two real cloud servers and control buttons.",
+    "cause": "Some existing labels still said read-only or described AWS as Lambda-only. Those labels no longer explained the new deployment correctly.",
+    "solution": "Updated the access labels, app description, node navigation and local-cluster explanation. The cloud graph shows real EC2 servers; the laptop Kubernetes graph stays separate."
+  },
+  {
+    "id": "RES-019",
+    "date": "21 December 2026",
+    "title": "A verification command could not run",
+    "tried": "Check the public dashboard build with JavaScript written inside a PowerShell command.",
+    "cause": "The two languages interpreted the quotation marks differently, so PowerShell rejected the command before the website check ran.",
+    "solution": "Moved the check into a normal JavaScript file. The shutdown verification script then confirmed that the latest dashboard loads and the catalog correctly reports an off session."
+  },
+  {
+    "id": "RES-020",
+    "date": "21 December 2026",
+    "title": "Dashboard passwords were confusing",
+    "tried": "Help the user sign into the cloud dashboard while preparing billing.",
+    "cause": "The cloud dashboard and the laptop Docker dashboard use separate passwords. The cloud password file still contained the same value; an actual cloud password change was not confirmed.",
+    "solution": "Provided the current cloud password and explained the two separate logins. Billing preparation did not change the cloud password. No passwords are included in this issue log."
+  },
+  {
+    "id": "RES-021",
+    "date": "21 December 2026",
+    "title": "New server costs were not in the latest report yet",
+    "tried": "Read this month's real AWS costs and remaining account credits.",
+    "cause": "AWS returned an estimated report without line items for the newly started EC2 servers. AWS billing can lag by 24 hours or longer; missing items do not prove that a resource costs nothing.",
+    "solution": "Prepared a billing view that separates charges, credits and net cost, labels reporting delays, and identifies the whole-account scope. It is built and tested, but deployment is paused at the user's request."
+  },
+  {
+    "id": "RES-022",
+    "date": "21 December 2026",
+    "title": "Daily billing permissions were blocked",
+    "tried": "Create a daily collector that reads AWS costs and credits, saves a private report, and lets the existing dashboard read it.",
+    "cause": "Automatic approval review rejected creating the IAM role and adding the dashboard's report access because these permission scopes needed explicit approval.",
+    "solution": "Explained the exact read permissions and the Cost Explorer query fee. The user chose to keep deployment paused. No billing role, daily collector or schedule was created, and the live dashboard was not updated for billing. The prepared code passed the build and 24 backend tests; private deployment archives were uploaded before the permission block."
+  },
+  {
+    "id": "RES-023",
+    "date": "21 December 2026",
+    "title": "Local Kubernetes container access was blocked",
+    "tried": "Check the laptop Kubernetes cluster before pausing it at the user's request.",
+    "cause": "The initial Docker command was denied access to the local Docker service, and the Kubernetes API could not be reached from that command environment.",
+    "solution": "Used the authorized Docker access to verify all three named containers were running and stop them. Their existing files and database storage were preserved for later recovery work."
+  },
+  {
+    "id": "RES-024",
+    "date": "21 December 2026",
+    "title": "Updated dashboard archives could not reach AWS",
+    "tried": "Upload the newly tested dashboard archives to a private AWS deployment bucket.",
+    "cause": "The restricted command environment could not resolve the bucket's AWS hostname. Automatic approval review initially rejected the network-enabled upload because the bucket's ownership had not been established.",
+    "solution": "Verified that the connected AWS account owns the private bucket, checked public access blocks, and inspected the archives for secrets and paused billing code. The authorized retry uploaded the three dashboard archives to new keys successfully. All three Lambda code updates completed."
+  },
+  {
+    "id": "RES-025",
+    "date": "21 December 2026",
+    "title": "Issue-log page renderer was unavailable",
+    "tried": "Render the regenerated Word issue log for page review.",
+    "cause": "The packaged renderer could not find LibreOffice on Windows. The first attempt to export the document through Microsoft Word was denied COM access.",
+    "solution": "Authorized Word PDF export succeeded. Used the bundled Python PDF renderer for page review."
+  },
+  {
+    "id": "RES-026",
+    "date": "21 December 2026",
+    "title": "One Zone A test request failed",
+    "tried": "Send five real catalog requests to Mumbai Zone A from the dashboard traffic feature.",
+    "cause": "Four requests succeeded and one failed. The batch lasted about two seconds, but the specific failure cause was not confirmed.",
+    "solution": "The dashboard reported the failure accurately. Five further requests in Zone B all succeeded and the real storefront browser reported its render completion time. The later failover test rerouted 43 Zone A requests to Zone B successfully while Zone A was stopped. The original individual failure cause remains unconfirmed."
+  },
+  {
+    "id": "RES-027",
+    "date": "21 December 2026",
+    "title": "AWS connector returned internal errors",
+    "tried": "Read the monitoring role policies and deploy the live-counter and failover updates to the three existing Lambda functions.",
+    "cause": "The AWS connector returned an internal error during policy reads and later code-update calls. The exact cause was not confirmed.",
+    "solution": "The signed-in AWS console was used to complete both dashboard deployments. On 22 December all three database recovery code hashes were verified and both approved IAM policies were created. The live recovery endpoint responded successfully. The connector remains intermittent."
+  },
+  {
+    "id": "RES-028",
+    "date": "21 December 2026",
+    "title": "Browser failure-test click timed out",
+    "tried": "Use the updated dashboard in Chrome to trigger the Zone A failure demonstration.",
+    "cause": "The Chrome automation click timed out before the action was confirmed. The next dashboard reading still showed both servers healthy.",
+    "solution": "Used the authenticated dashboard API for the real test. Zone A stopped, all 43 test requests and three normal storefront API requests reached Zone B, and the rolling AWS log count showed 46 served requests with zero unavailable requests. Restored Zone A and verified both servers were healthy again."
+  },
+  {
+    "id": "RES-029",
+    "date": "21 December 2026",
+    "title": "Vite dev server crashed watching temporary files",
+    "tried": "Start the Vite dev server on port 5173 from the Resilio workspace root.",
+    "cause": "Vite watched the entire workspace directory and hit an EBUSY lock error on a temporary file inside tmp\\issue-log-failover-render.",
+    "solution": "Updated vite.config.ts to exclude non-frontend folders (tmp, output, docs, infra, scripts, k8s, deliverables, and .deploy) in server.watch.ignored while preserving the /api proxy. Verified npm run build passes and the dev server runs cleanly on http://localhost:5173/."
+  },
+  {
+    "id": "RES-030",
+    "date": "22 December 2026",
+    "title": "Native database standby is unavailable on the Free Plan",
+    "tried": "Check whether the existing Mumbai RDS PostgreSQL instance can be upgraded to native Multi-AZ.",
+    "cause": "The AWS console confirmed the account is on the Free Plan and the database is Single-AZ. AWS documents that the RDS Free Tier excludes deployment options other than Single-AZ.",
+    "solution": "The user chose to retain the Free Plan. Deployed the database recovery page with the Multi-AZ control disabled. The live point-in-time test restored a deleted test record in Mumbai Zone B and verified that the temporary database was removed."
+  },
+  {
+    "id": "RES-031",
+    "date": "22 December 2026",
+    "title": "Read replica is blocked by managed database credentials",
+    "tried": "Check if a PostgreSQL read replica can reside in a second Mumbai Availability Zone.",
+    "cause": "AWS supports in-region PostgreSQL read replicas but documents that a source using RDS-managed master credentials in Secrets Manager cannot create a read replica. The existing Resilio database uses that credential configuration.",
+    "solution": "Kept the source credential configuration intact. The live point-in-time test created and removed a temporary database in Mumbai Zone B. Eligibility for a persistent replica with different credentials remains unverified."
+  },
+  {
+    "id": "RES-032",
+    "date": "22 December 2026",
+    "title": "AWS CloudShell could not initialize",
+    "tried": "Open AWS CloudShell to run the approved database recovery deployment script.",
+    "cause": "AWS displayed a message that account verification was still in progress and the CloudShell environment could not be created.",
+    "solution": "Applied the two narrow IAM policies and deployed the three prepared Lambda archives through the signed-in service consoles. The dashboard accepted the live recovery exercise."
+  },
+  {
+    "id": "RES-033",
+    "date": "22 December 2026",
+    "title": "Private setup input appeared in automation diagnostics",
+    "tried": "Initialize the recovery marker schema with a one-time direct Lambda invocation using the database owner's managed credential.",
+    "cause": "A browser accessibility diagnostic included the private test event input while inspecting the test editor.",
+    "solution": "The event was left unsaved and the browser was navigated away. The in-memory credential reference was cleared. The recovery exercise started successfully. Credential rotation can be considered separately."
+  },
+  {
+    "id": "RES-034",
+    "date": "25 December 2026",
+    "title": "Single-server catalog test returned errors at 10 requests per second",
+    "tried": "Stop Mumbai Zone A and increase read-only catalog traffic through the public AWS route to Zone B.",
+    "cause": "All 35 calls succeeded at 5 requests per second. At 10 requests per second, 11 of 70 calls returned HTTP 503. The test did not isolate the cause to a specific part of the request path.",
+    "solution": "Stopped the ramp at the first failing stage and verified both servers were healthy after recovery. The highest error-free stage in this short test was 5 requests per second."
+  },
+  {
+    "id": "RES-035",
+    "date": "26 December 2026",
+    "title": "An upload picked up old files before packaging finished",
+    "tried": "Upload the three private Lambda packages for the checkout recovery drill.",
+    "cause": "The upload started before all archives were finished. The reported hashes revealed that two uploads were from the earlier release.",
+    "solution": "Waited for all archives, checked that they included the checkout action, and uploaded the matching files again. All three deployed Lambda hashes matched the completed build."
+  },
+  {
+    "id": "RES-036",
+    "date": "26 December 2026",
+    "title": "No prior Git history was available in the workspace",
+    "tried": "Find the Resilio commit history to publish with the current source.",
+    "cause": "The project folder had no Git metadata, and no Resilio repository was found in the connected GitHub account.",
+    "solution": "Initialized Git from the current source. Private working files and generated outputs are ignored. An older repository or Git bundle is needed to recover any previous commit history."
+  }
+]

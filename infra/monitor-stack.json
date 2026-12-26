@@ -1,0 +1,210 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Authenticated Resilio monitoring, saved billing and bounded lab controls",
+  "Parameters": {
+    "DashboardToken": {
+      "Type": "String",
+      "NoEcho": true,
+      "MinLength": 24
+    },
+    "Website": {
+      "Type": "String"
+    },
+    "ClusterReportToken": {
+      "Type": "String",
+      "NoEcho": true,
+      "MinLength": 24
+    },
+    "SnapshotBucket": {
+      "Type": "String"
+    }
+  },
+  "Resources": {
+    "Role": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "ReadMonitoring",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "cloudwatch:GetMetricData",
+                    "cloudwatch:DescribeAlarms",
+                    "cloudwatch:DescribeAlarmHistory"
+                  ],
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/resilio-monitor-api:*"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject",
+                    "s3:PutObject"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:aws:s3:::${SnapshotBucket}/monitoring/cluster.json"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "lambda:InvokeFunction",
+                  "Resource": {
+                    "Fn::Sub": "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:resilio-lab-controller"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "s3:GetObject",
+                  "Resource": "arn:aws:s3:::resilio-store-sitebucket-fsonys1m3qsm/monitoring/billing.json"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "logs:FilterLogEvents",
+                  "Resource": {
+                    "Fn::Sub": "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/resilio-demo-api:*"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Read telemetry and invoke only the dedicated Resilio lab controller.",
+          "must": "No direct instance mutation or IAM administration from this role."
+        }
+      }
+    },
+    "Log": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": "/aws/lambda/resilio-monitor-api",
+        "RetentionInDays": 14
+      }
+    },
+    "Api": {
+      "Type": "AWS::Lambda::Function",
+      "DependsOn": [
+        "Log"
+      ],
+      "Properties": {
+        "FunctionName": "resilio-monitor-api",
+        "Runtime": "python3.13",
+        "Handler": "index.handler",
+        "MemorySize": 256,
+        "Timeout": 25,
+        "Role": {
+          "Fn::GetAtt": [
+            "Role",
+            "Arn"
+          ]
+        },
+        "Environment": {
+          "Variables": {
+            "DASHBOARD_TOKEN": {
+              "Ref": "DashboardToken"
+            },
+            "WEBSITE": {
+              "Ref": "Website"
+            },
+            "ALLOWED_ORIGINS": {
+              "Fn::Join": [
+                ",",
+                [
+                  {
+                    "Ref": "Website"
+                  },
+                  "http://localhost:8080",
+                  "http://127.0.0.1:8080"
+                ]
+              ]
+            },
+            "CLUSTER_REPORT_TOKEN": {
+              "Ref": "ClusterReportToken"
+            },
+            "SNAPSHOT_BUCKET": {
+              "Ref": "SnapshotBucket"
+            },
+            "LAB_FUNCTION": "resilio-lab-controller"
+          }
+        },
+        "Code": {
+          "ZipFile": "\"\"\"Authenticated monitoring, saved billing and bounded cloud lab controls.\"\"\"\nimport datetime\nimport hmac\nimport json\nimport os\nimport time\nimport urllib.request\nimport boto3\nfrom concurrent.futures import ThreadPoolExecutor\n\ncw = boto3.client('cloudwatch')\ncache = None\ncache_at = 0\nattempts = {}\nstorage = boto3.client('s3')\n\ndef cluster_snapshot():\n    try:\n        item = storage.get_object(Bucket=os.environ['SNAPSHOT_BUCKET'], Key='monitoring/cluster.json')\n        snapshot = json.loads(item['Body'].read())\n        age = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(snapshot['observedAt'])).total_seconds()\n        snapshot['stale'] = age > 180 or age < -60\n        return snapshot\n    except storage.exceptions.NoSuchKey:\n        return None\n    except Exception:\n        return {'name': 'resilio', 'unavailable': True}\n\ndef save_cluster(event, origin):\n    global cache\n    headers = {k.lower(): v for k, v in event.get('headers', {}).items()}\n    if not hmac.compare_digest(headers.get('authorization', '').removeprefix('Bearer '), os.environ['CLUSTER_REPORT_TOKEN']):\n        return reply(401, {'error': 'Unauthorized reporter.'}, origin)\n    try:\n        raw = event.get('body', '')\n        if event.get('isBase64Encoded'):\n            import base64\n            raw = base64.b64decode(raw).decode()\n        if len(raw) > 131072:\n            raise ValueError('Report too large')\n        body = json.loads(raw)\n        assert body['name'] == 'resilio' and len(body['nodes']) <= 50 and len(body['pods']) <= 500\n        def text(value):\n            assert isinstance(value, str) and len(value) <= 250\n            return value\n        nodes = []\n        for n in body['nodes']:\n            assert isinstance(n['ready'], bool)\n            nodes.append({k: text(n[k]) for k in ['name', 'role', 'cpu', 'memory', 'version']} |\n                         {'ready': n['ready'], 'pressures': [text(p) for p in n['pressures'][:10]]})\n        pods = []\n        for p in body['pods']:\n            assert isinstance(p['ready'], bool) and isinstance(p['restarts'], int) and p['restarts'] >= 0\n            pods.append({k: text(p[k]) for k in ['name', 'node', 'phase', 'component']} |\n                        {'ready': p['ready'], 'restarts': p['restarts']})\n        snapshot = {'name': 'resilio', 'source': 'kind', 'observedAt': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'nodes': nodes, 'pods': pods}\n        storage.put_object(Bucket=os.environ['SNAPSHOT_BUCKET'], Key='monitoring/cluster.json', Body=json.dumps(snapshot).encode(), ContentType='application/json', ServerSideEncryption='AES256')\n        cache = None\n        return reply(200, {'saved': True}, origin)\n    except (ValueError, TypeError, KeyError, AssertionError):\n        return reply(400, {'error': 'Invalid cluster report.'}, origin)\n\n\ndef reply(status, body, origin):\n    headers = {'content-type': 'application/json', 'cache-control': 'no-store',\n               'x-content-type-options': 'nosniff', 'vary': 'Origin'}\n    allowed = os.environ['ALLOWED_ORIGINS'].split(',')\n    if origin in allowed:\n        headers['access-control-allow-origin'] = origin\n        headers['access-control-allow-headers'] = 'authorization,content-type'\n        headers['access-control-allow-methods'] = 'GET,POST,OPTIONS'\n    return {'statusCode': status, 'headers': headers, 'body': json.dumps(body)}\n\n\ndef health():\n    started = time.monotonic()\n    result = {'website': 'unavailable', 'api': 'unavailable', 'database': 'unavailable'}\n    def website_check():\n        try:\n            with urllib.request.urlopen(os.environ['WEBSITE'].rstrip('/') + '/', timeout=15) as r:\n                return r.status == 200 and 'text/html' in r.headers.get('content-type', '')\n        except Exception:\n            return False\n    def api_check():\n        try:\n            with urllib.request.urlopen(os.environ['WEBSITE'].rstrip('/') + '/api/health', timeout=15) as r:\n                return r.status == 200 and json.load(r).get('database') == 'connected'\n        except Exception:\n            return False\n    with ThreadPoolExecutor(max_workers=2) as executor:\n        web = executor.submit(website_check)\n        api = executor.submit(api_check)\n        if web.result():\n            result['website'] = 'healthy'\n        if api.result():\n            result['api'] = 'healthy'\n            result['database'] = 'healthy'\n    return result, round((time.monotonic() - started) * 1000, 1)\n\n\ndef collect():\n    now = datetime.datetime.now(datetime.timezone.utc)\n    definitions = [\n        ('requests', 'App requests', 'requests', 'AWS/Lambda', 'Invocations', 'FunctionName', 'resilio-demo-api', 'Sum', 1),\n        ('errors', 'API server errors', 'errors', 'ResilioDemo', 'Api5xx', None, None, 'Sum', 1),\n        ('latency', 'App execution time', 'ms', 'AWS/Lambda', 'Duration', 'FunctionName', 'resilio-demo-api', 'Average', 1),\n        ('cpu', 'Database CPU', '%', 'AWS/RDS', 'CPUUtilization', 'DBInstanceIdentifier', 'resilio-demo-postgres', 'Average', 1),\n        ('memory', 'Database free memory', 'MiB', 'AWS/RDS', 'FreeableMemory', 'DBInstanceIdentifier', 'resilio-demo-postgres', 'Average', 1048576),\n        ('connections', 'Database connections', 'connections', 'AWS/RDS', 'DatabaseConnections', 'DBInstanceIdentifier', 'resilio-demo-postgres', 'Average', 1),\n        ('storage', 'Database free storage', 'GiB', 'AWS/RDS', 'FreeStorageSpace', 'DBInstanceIdentifier', 'resilio-demo-postgres', 'Average', 1073741824),\n    ]\n    queries = []\n    for id, label, unit, ns, name, dim, resource, stat, scale in definitions:\n        metric = {'Namespace': ns, 'MetricName': name}\n        if dim:\n            metric['Dimensions'] = [{'Name': dim, 'Value': resource}]\n        queries.append({'Id': id, 'MetricStat': {'Metric': metric, 'Period': 300, 'Stat': stat}, 'ReturnData': True})\n\n    def read_metrics():\n        params = {'MetricDataQueries': queries, 'StartTime': now - datetime.timedelta(hours=1),\n                  'EndTime': now, 'ScanBy': 'TimestampAscending'}\n        result = {}\n        while True:\n            page = cw.get_metric_data(**params)\n            for item in page['MetricDataResults']:\n                result.setdefault(item['Id'], []).extend(zip(item['Timestamps'], item['Values']))\n            if not page.get('NextToken'):\n                break\n            params['NextToken'] = page['NextToken']\n        return result\n\n    def read_alarms():\n        alarms = []\n        for page in cw.get_paginator('describe_alarms').paginate(AlarmNamePrefix='resilio-'):\n            for a in page['MetricAlarms']:\n                alarms.append({'name': a['AlarmName'], 'state': a['StateValue'],\n                               'reason': a['StateReason'], 'updatedAt': a['StateUpdatedTimestamp'].isoformat()})\n        return alarms\n\n    def read_history():\n        events = []\n        # The API does not filter history by prefix; filter the returned state changes here.\n        params = {'HistoryItemType': 'StateUpdate', 'StartDate': now - datetime.timedelta(days=1), 'MaxRecords': 100}\n        while True:\n            page = cw.describe_alarm_history(**params)\n            for item in page['AlarmHistoryItems']:\n                if item['AlarmName'].startswith('resilio-'):\n                    events.append({'time': item['Timestamp'].isoformat(), 'title': item['AlarmName'],\n                                   'state': 'change', 'detail': item['HistorySummary']})\n            if not page.get('NextToken'):\n                break\n            params['NextToken'] = page['NextToken']\n        return sorted(events, key=lambda e: e['time'], reverse=True)[:20]\n\n    with ThreadPoolExecutor(max_workers=4) as pool:\n        metric_future = pool.submit(read_metrics)\n        alarm_future = pool.submit(read_alarms)\n        history_future = pool.submit(read_history)\n        health_future = pool.submit(health)\n        readings = metric_future.result()\n        alarms = alarm_future.result()\n        events = history_future.result()\n        states, latency = health_future.result()\n    metrics = []\n    for id, label, unit, ns, name, dim, resource, stat, scale in definitions:\n        points = sorted(readings.get(id, []), key=lambda p: p[0])\n        value = (sum(p[1] for p in points) if stat == 'Sum' else points[-1][1]) / scale if points else None\n        metrics.append({'id': id, 'label': label, 'unit': unit, 'value': value, 'periodSeconds': 300,\n                        'points': [{'time': t.isoformat(), 'value': v / scale} for t, v in points]})\n    return {'source': 'aws', 'collectedAt': datetime.datetime.now(datetime.timezone.utc).isoformat(),\n            'intervalSeconds': 300, 'windowMinutes': 60, 'health': states, 'latencyMs': latency,\n            'metrics': metrics, 'alarms': alarms, 'events': events, 'cluster': cluster_snapshot(),\n            'note': 'CloudWatch readings can lag by several minutes. Request counts include website and API Lambda invocations. The memory and CPU readings describe PostgreSQL, not Lambda. No customer order data is returned.'}\n\n\ndef handler(event, context):\n    global cache, cache_at\n    headers = {k.lower(): v for k, v in event.get('headers', {}).items()}\n    origin = headers.get('origin', '')\n    method = event.get('requestContext', {}).get('http', {}).get('method')\n    if method == 'OPTIONS':\n        return reply(204, {}, origin)\n    if method == 'POST' and event.get('rawPath') == '/api/cluster-report':\n        return save_cluster(event, origin)\n    if method == 'GET' and event.get('rawPath') == '/api/billing':\n        if not hmac.compare_digest(headers.get('authorization', '').removeprefix('Bearer '), os.environ['DASHBOARD_TOKEN']):\n            return reply(401, {'error': 'The dashboard password is incorrect.'}, origin)\n        try:\n            report = json.loads(storage.get_object(Bucket=os.environ['SNAPSHOT_BUCKET'], Key='monitoring/billing.json')['Body'].read())\n            stamp = report.get('collectedAt')\n            now = datetime.datetime.now(datetime.timezone.utc)\n            age = (now-datetime.datetime.fromisoformat(stamp)).total_seconds() if stamp else None\n            report['stale'] = (age is None or age > 129600 or age < -300\n                               or report.get('collection', {}).get('status') == 'error'\n                               or report.get('period', {}).get('start') != now.date().replace(day=1).isoformat())\n            return reply(200, report, origin)\n        except storage.exceptions.NoSuchKey:\n            return reply(503, {'error':'The first AWS billing report has not arrived yet.'}, origin)\n        except Exception as error:\n            print(json.dumps({'event':'billing_read_error','type':type(error).__name__}))\n            return reply(503, {'error':'Could not read the saved AWS billing report.'}, origin)\n    if event.get('rawPath') == '/api/lab' and method in ['GET', 'POST']:\n        if not hmac.compare_digest(headers.get('authorization', '').removeprefix('Bearer '), os.environ['DASHBOARD_TOKEN']):\n            return reply(401, {'error': 'The dashboard password is incorrect.'}, origin)\n        if not os.environ.get('LAB_FUNCTION'):\n            return reply(503, {'error': 'The cloud lab has not been deployed.'}, origin)\n        try:\n            action = {'action': 'status'}\n            if method == 'POST':\n                raw = event.get('body', '')\n                if event.get('isBase64Encoded'):\n                    import base64\n                    raw = base64.b64decode(raw).decode()\n                if len(raw) > 2048 or not headers.get('content-type', '').startswith('application/json'):\n                    return reply(400, {'error': 'Send a small JSON lab action.'}, origin)\n                action = json.loads(raw)\n                if not isinstance(action, dict) or action.get('action') not in ['start','stop','fault','restore']:\n                    return reply(400, {'error': 'Unsupported lab action.'}, origin)\n                action = {k:v for k,v in action.items() if k in ['action','instanceId']}\n            invocation = boto3.client('lambda').invoke(FunctionName=os.environ['LAB_FUNCTION'], Payload=json.dumps(action).encode())\n            body = json.loads(invocation['Payload'].read())\n            if invocation.get('FunctionError'):\n                return reply(409, {'error': 'Lab action could not complete. Refresh health and try again; the AWS watchdog continues to enforce shutdown.'}, origin)\n            return reply(200, body, origin)\n        except (ValueError, TypeError):\n            return reply(400, {'error': 'Invalid lab action.'}, origin)\n        except Exception as e:\n            print(json.dumps({'event':'lab_action_error','type':type(e).__name__}))\n            return reply(503, {'error':'Could not reach the cloud lab controller.'}, origin)\n    if method != 'GET' or event.get('rawPath') != '/api/monitoring':\n        return reply(404, {'error': 'Not found.'}, origin)\n    ip = event.get('requestContext', {}).get('http', {}).get('sourceIp', 'unknown')\n    bucket = int(time.time() // 60)\n    if len(attempts) > 1000:\n        attempts.clear()\n    key = (ip, bucket)\n    if attempts.get(key, 0) >= 15:\n        return reply(429, {'error': 'Too many attempts. Wait one minute and try again.'}, origin)\n    expected = os.environ['DASHBOARD_TOKEN']\n    supplied = headers.get('authorization', '').removeprefix('Bearer ')\n    if not hmac.compare_digest(expected, supplied):\n        attempts[key] = attempts.get(key, 0) + 1\n        return reply(401, {'error': 'The dashboard password is incorrect.'}, origin)\n    try:\n        if cache is None or time.time() - cache_at > 30:\n            cache = collect()\n            cache_at = time.time()\n        return reply(200, cache, origin)\n    except Exception as e:\n        print(json.dumps({'event': 'monitor_collection_error', 'type': type(e).__name__}))\n        return reply(503, {'error': 'Could not collect monitoring data. Please try again.'}, origin)\n"
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Authenticated monitoring and an allowlisted proxy to the IAM-only four-hour lab controller.",
+          "must": "Keep dashboard password off the browser bundle; only start, stop, fault, restore actions may be forwarded."
+        }
+      }
+    },
+    "Url": {
+      "Type": "AWS::Lambda::Url",
+      "Properties": {
+        "TargetFunctionArn": {
+          "Ref": "Api"
+        },
+        "AuthType": "NONE"
+      }
+    },
+    "UrlAccess": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunctionUrl",
+        "FunctionName": {
+          "Ref": "Api"
+        },
+        "Principal": "*",
+        "FunctionUrlAuthType": "NONE"
+      }
+    },
+    "InvokeAccess": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Ref": "Api"
+        },
+        "Principal": "*",
+        "InvokedViaFunctionUrl": true
+      }
+    }
+  },
+  "Outputs": {
+    "MonitoringApi": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Url",
+          "FunctionUrl"
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,166 @@
+import type { Product } from '../types';
+
+export const FREE_SHIPPING_THRESHOLD = 120;
+export const STANDARD_SHIPPING_COST = 8;
+export const EXPRESS_SHIPPING_COST = 18;
+
+export const PRODUCTS: Product[] = [
+  {
+    id: 'machined-pen',
+    sku: 'RS-001',
+    name: 'Kuro Machined Ballpoint Pen',
+    category: 'Desk',
+    price: 68,
+    shortSpec: 'Anodized aluminum · 32 g',
+    description:
+      'Turned from solid 6061-T6 aluminum bar stock with a quiet, play-free internal mechanism. Balanced forward toward the grip for long writing sessions without fatigue.',
+    materials: '6061-T6 bead-blasted aluminum, stainless clip',
+    dimensions: '138 mm × 9.5 mm',
+    weight: '32 g (Parker G2 refill included)',
+    featuredOrder: 1,
+    image: '/images/pen.jpg',
+    variants: [
+      { id: 'charcoal', name: 'Anodized Charcoal', hex: '#262624' },
+      { id: 'raw-silver', name: 'Bead-Blasted Silver', hex: '#C8C7C2' },
+      { id: 'brass', name: 'Brushed Brass', hex: '#B59B5E' },
+    ],
+  },
+  {
+    id: 'pourover-dripper',
+    sku: 'RS-002',
+    name: 'Fluted Stoneware Dripper',
+    category: 'Drinkware',
+    price: 58,
+    shortSpec: 'Kiln-fired clay · Size 02',
+    description:
+      'High-thermal-mass stoneware cone with twenty-four crisp interior ribs that prevent filter stall and keep extraction speed consistent from bloom to final pour.',
+    materials: 'High-fire Japanese stoneware, matte mineral glaze',
+    dimensions: '115 mm Ø × 92 mm',
+    weight: '340 g (Fits V60 02 paper filters)',
+    featuredOrder: 2,
+    image: '/images/dripper.jpg',
+    variants: [
+      { id: 'chalk', name: 'Matte Chalk', hex: '#EAE7DF' },
+      { id: 'iron', name: 'Iron Glaze', hex: '#2C2C2A' },
+    ],
+  },
+  {
+    id: 'desk-tray',
+    sku: 'RS-003',
+    name: 'Saddle Leather Catchall Tray',
+    category: 'Desk',
+    price: 54,
+    shortSpec: 'Full-grain leather · 210 mm',
+    description:
+      'Single piece of 3.2 mm vegetable-tanned bridle leather pinned at each corner with solid brass snaps. Unsnaps flat for packing and develops a rich patina over years on your desk.',
+    materials: 'Vegetable-tanned cowhide, solid brass snaps',
+    dimensions: '210 × 140 × 28 mm',
+    weight: '145 g',
+    featuredOrder: 3,
+    image: '/images/tray.jpg',
+    variants: [
+      { id: 'natural-tan', name: 'Natural Tan', hex: '#B87D4B' },
+      { id: 'espresso', name: 'Espresso', hex: '#3B2B22' },
+      { id: 'black', name: 'Pitch Black', hex: '#1D1D1B' },
+    ],
+  },
+  {
+    id: 'ceramic-tumbler',
+    sku: 'RS-004',
+    name: 'Speckled Stoneware Mug',
+    category: 'Drinkware',
+    price: 36,
+    shortSpec: '280 ml · Dishwasher safe',
+    description:
+      'Handleless everyday cup thrown from raw iron-flecked clay with a thin, comfortable lip and an unglazed stoneware foot ring.',
+    materials: 'Speckled stoneware clay, food-safe satin glaze',
+    dimensions: '82 mm Ø × 96 mm',
+    weight: '260 g (280 ml capacity)',
+    featuredOrder: 4,
+    image: '/images/mug.jpg',
+    variants: [
+      { id: 'speckled-clay', name: 'Raw Speckled Clay', hex: '#DCD5C7' },
+      { id: 'charcoal', name: 'Matte Charcoal', hex: '#2E2E2C' },
+      { id: 'sage', name: 'Muted Sage', hex: '#7A8978' },
+    ],
+  },
+  {
+    id: 'felt-mat',
+    sku: 'RS-005',
+    name: 'Merino Wool Desk Pad',
+    category: 'Desk',
+    price: 75,
+    shortSpec: '4 mm German wool · 800 × 350',
+    description:
+      'Dense 100% Merino wool felt softens keyboard acoustics, insulates cold tabletops, and anchors your workspace without synthetic rubber odors or stitched borders.',
+    materials: '100% OEKO-TEX certified Merino wool felt',
+    dimensions: '800 × 350 × 4 mm',
+    weight: '420 g',
+    featuredOrder: 5,
+    image: '/images/felt-mat.jpg',
+    variants: [
+      { id: 'heather-ash', name: 'Heather Ash', hex: '#8E8D88' },
+      { id: 'anthracite', name: 'Anthracite', hex: '#363634' },
+    ],
+  },
+  {
+    id: 'canvas-tote',
+    sku: 'RS-006',
+    name: 'Waxed Canvas Everyday Tote',
+    category: 'Carry',
+    price: 110,
+    shortSpec: '18 oz dry-wax cotton · 18 L',
+    description:
+      'Structured daily carryall sewn from water-repellent 18 oz dry-waxed canvas with a suspended padded 16-inch laptop sleeve and bridle leather shoulder straps.',
+    materials: '18 oz dry-waxed cotton duck, bridle leather',
+    dimensions: '410 × 340 × 135 mm',
+    weight: '690 g (18 L volume)',
+    featuredOrder: 6,
+    image: '/images/tote.jpg',
+    variants: [
+      { id: 'olive', name: 'Olive Drab', hex: '#4C5340' },
+      { id: 'ecru', name: 'Natural Ecru', hex: '#E5DEC9' },
+      { id: 'black', name: 'Pitch Black', hex: '#1F1F1D' },
+    ],
+  },
+  {
+    id: 'grid-notebook',
+    sku: 'RS-007',
+    name: 'Thread-Bound Layflat Notebook',
+    category: 'Desk',
+    price: 24,
+    shortSpec: 'A5 · 192 pages · 100 gsm',
+    description:
+      'Smyth-sewn binding opens completely flat to 180 degrees from the first page to the last. Printed with a faint 5 mm dot grid on fountain-pen-friendly Munken Kristall paper.',
+    materials: 'Raw linen bookcloth, 100 gsm acid-free Munken paper',
+    dimensions: '148 × 210 × 13 mm (A5)',
+    weight: '245 g',
+    featuredOrder: 7,
+    image: '/images/notebook.jpg',
+    variants: [
+      { id: 'sand', name: 'Warm Sand', hex: '#D8D0C1' },
+      { id: 'slate', name: 'Slate', hex: '#4A5156' },
+      { id: 'forest', name: 'Deep Forest', hex: '#33473B' },
+    ],
+  },
+  {
+    id: 'insulated-flask',
+    sku: 'RS-008',
+    name: 'Powder-Coated Steel Flask',
+    category: 'Carry',
+    price: 44,
+    shortSpec: '500 ml · 18/8 stainless steel',
+    description:
+      'Double-wall vacuum-insulated bottle with a wide mouth for easy cleaning, silicone-damped base, and a machined steel cap that seals silently without plastic threads touching your drink.',
+    materials: '18/8 food-grade stainless steel, matte powder coat',
+    dimensions: '72 mm Ø × 215 mm',
+    weight: '285 g (500 ml · 12 h hot / 24 h cold)',
+    featuredOrder: 8,
+    image: '/images/flask.jpg',
+    variants: [
+      { id: 'stone', name: 'Warm Stone', hex: '#D6D4CE' },
+      { id: 'obsidian', name: 'Obsidian', hex: '#1C1C1A' },
+      { id: 'terracotta', name: 'Terracotta', hex: '#A65136' },
+    ],
+  },
+];

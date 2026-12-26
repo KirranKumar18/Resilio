@@ -1,0 +1,343 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Resilio Mumbai lab controller: durable four-hour sessions, minute watchdog, authenticated through the existing monitoring API. No database replication.",
+  "Resources": {
+    "Sessions": {
+      "Type": "AWS::DynamoDB::Table",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Keep deadline independent of laptop and app server failures.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "pk",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "pk",
+            "KeyType": "HASH"
+          }
+        ],
+        "SSESpecification": {
+          "SSEEnabled": true
+        }
+      },
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain"
+    },
+    "Log": {
+      "Type": "AWS::Logs::LogGroup",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Bounded retention for watchdog diagnostics.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "LogGroupName": "/aws/lambda/resilio-lab-controller",
+        "RetentionInDays": 14
+      }
+    },
+    "Role": {
+      "Type": "AWS::IAM::Role",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Dedicated service role with scoped mutations.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "ResilioPhase1",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": "arn:aws:logs:ap-south-1:509466247363:log-group:/aws/lambda/resilio-lab-controller:*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:GetItem",
+                    "dynamodb:PutItem"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "Sessions",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ec2:DescribeInstances"
+                  ],
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ec2:StartInstances",
+                    "ec2:StopInstances"
+                  ],
+                  "Resource": "arn:aws:ec2:ap-south-1:509466247363:instance/*",
+                  "Condition": {
+                    "StringEquals": {
+                      "ec2:ResourceTag/resilio:lab": "resilio-phase1"
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "rds:DescribeDBInstances"
+                  ],
+                  "Resource": "arn:aws:rds:ap-south-1:509466247363:db:resilio-demo-postgres"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "rds:StartDBInstance",
+                    "rds:StopDBInstance"
+                  ],
+                  "Resource": "arn:aws:rds:ap-south-1:509466247363:db:resilio-demo-postgres"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "lambda:InvokeFunction"
+                  ],
+                  "Resource": "arn:aws:lambda:ap-south-1:509466247363:function:resilio-demo-api"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "Controller": {
+      "Type": "AWS::Lambda::Function",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Only IAM callers; four-hour deadline cannot be extended by repeating Start.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "FunctionName": "resilio-lab-controller",
+        "Runtime": "python3.13",
+        "Handler": "index.handler",
+        "MemorySize": 128,
+        "Timeout": 30,
+        "Role": {
+          "Fn::GetAtt": [
+            "Role",
+            "Arn"
+          ]
+        },
+        "Environment": {
+          "Variables": {
+            "SESSION_TABLE": {
+              "Ref": "Sessions"
+            },
+            "DATABASE_ID": "resilio-demo-postgres",
+            "ROUTER_FUNCTION": "resilio-demo-api"
+          }
+        },
+        "Code": {
+          "ZipFile": "\"\"\"IAM-invoked lab controller. No Function URL; dashboard API authenticates callers.\"\"\"\nimport concurrent.futures\nimport datetime\nimport json\nimport os\nimport time\nimport boto3\n\nREGION = 'ap-south-1'\nLAB = 'resilio-phase1'\nec2 = boto3.client('ec2', region_name=REGION)\nrds = boto3.client('rds', region_name=REGION)\nfunctions = boto3.client('lambda', region_name=REGION)\ntable = boto3.resource('dynamodb', region_name=REGION).Table(os.environ['SESSION_TABLE'])\n\ndef instances():\n    response = ec2.describe_instances(Filters=[{'Name': 'tag:resilio:lab', 'Values': [LAB]},\n                                              {'Name': 'instance-state-name', 'Values': ['pending','running','stopping','stopped']}])\n    return [i for r in response['Reservations'] for i in r['Instances']]\n\ndef save(state, previous):\n    state['version'] = previous.get('version', 0) + 1\n    args = {'Item': {'pk': 'session', **state}}\n    if previous:\n        args.update(ConditionExpression='#v=:v', ExpressionAttributeNames={'#v':'version'}, ExpressionAttributeValues={':v':previous['version']})\n    else:\n        args['ConditionExpression'] = 'attribute_not_exists(pk)'\n    table.put_item(**args)\n    return state\n\ndef status(state, fleet):\n    readings = []\n    if state.get('status') in ['starting','running'] and fleet:\n        try:\n            response = functions.invoke(FunctionName=os.environ['ROUTER_FUNCTION'], Payload=json.dumps({'__labProbe': True}).encode())\n            if response.get('FunctionError'): raise RuntimeError('Probe function failed')\n            readings = json.loads(response['Payload'].read()).get('nodes', [])\n        except Exception:\n            readings = []\n    nodes = []\n    for i in fleet:\n        probe = next((r for r in readings if r['zone'] == i['Placement']['AvailabilityZone']), {})\n        nodes.append({'instanceId':i['InstanceId'], 'zone':i['Placement']['AvailabilityZone'], 'region':REGION,\n                      'state':i['State']['Name'], 'healthy':probe.get('healthy') if i['State']['Name']=='running' else False,\n                      'latencyMs':probe.get('latencyMs'), 'memoryMiB':probe.get('memoryMiB'),\n                      'checkedAt':probe.get('checkedAt')})\n    return {'status':state.get('status','off'), 'deadline':state.get('deadline'), 'startedAt':state.get('startedAt'),\n            'fault':state.get('fault'), 'lastError':state.get('lastError'), 'nodes':nodes,\n            'databaseFailover':False, 'shutdownMinutes':240}\n\ndef stop_resources(state, fleet):\n    errors = []\n    running = [i['InstanceId'] for i in fleet if i['State']['Name'] in ['pending','running']]\n    if running:\n        try: ec2.stop_instances(InstanceIds=running)\n        except Exception as e: errors.append(type(e).__name__)\n    # Wait until all application instances have stopped before stopping their shared DB.\n    if any(i['State']['Name'] in ['pending','running','stopping'] for i in fleet):\n        return {**state, 'status':'stopping', 'lastError':', '.join(errors) or None}\n    try:\n        db = rds.describe_db_instances(DBInstanceIdentifier=os.environ['DATABASE_ID'])['DBInstances'][0]\n        if db['DBInstanceStatus'] == 'available':\n            rds.stop_db_instance(DBInstanceIdentifier=os.environ['DATABASE_ID'])\n            return {**state, 'status':'stopping'}\n        if db['DBInstanceStatus'] == 'stopped':\n            return {**state, 'status':'off', 'lastError':None}\n    except Exception as e: errors.append(type(e).__name__)\n    return {**state, 'status':'stopping', 'lastError':', '.join(errors) or None}\n\ndef start_resources(state, fleet):\n    db = rds.describe_db_instances(DBInstanceIdentifier=os.environ['DATABASE_ID'])['DBInstances'][0]\n    if db['DBInstanceStatus']=='stopped':\n        rds.start_db_instance(DBInstanceIdentifier=os.environ['DATABASE_ID'])\n        return state\n    if db['DBInstanceStatus']!='available': return state\n    stopped = [i['InstanceId'] for i in fleet if i['State']['Name']=='stopped']\n    if stopped: ec2.start_instances(InstanceIds=stopped)\n    if len(fleet)==2 and all(i['State']['Name']=='running' for i in fleet):\n        health = status(state, fleet)\n        if all(n['healthy'] for n in health['nodes']): return {**state, 'status':'running'}\n    return state\n\ndef handler(event, context):\n    now = int(time.time())\n    current = table.get_item(Key={'pk':'session'}, ConsistentRead=True).get('Item', {})\n    current = json.loads(json.dumps(current, default=lambda n: int(n)))\n    state = {k:v for k,v in current.items() if k!='pk'}\n    fleet = instances()\n    action = event.get('action', 'tick')\n    if action == 'status': return status(state, fleet)\n    if action == 'start':\n        if state.get('status') in ['starting','running','stopping']:\n            # Repeat requests never extend an active deadline or race shutdown.\n            return status(state, fleet)\n        state = save({'status':'starting', 'startedAt':now, 'deadline':now+14400, 'fault':None}, current)\n        return status(state, fleet)\n    if action == 'stop':\n        state = save({**state, 'status':'stopping', 'fault':None}, current)\n        return status(state, fleet)\n    if action == 'fault':\n        if state.get('status')!='running' or now>=int(state.get('deadline',0)): raise ValueError('Start a running session first')\n        target = event.get('instanceId')\n        health = status(state, fleet)\n        if target not in [n['instanceId'] for n in health['nodes']]: raise ValueError('Unknown lab server')\n        if not any(n['instanceId']!=target and n['healthy'] for n in health['nodes']): raise ValueError('Another healthy server is required')\n        if state.get('fault'): raise ValueError('Restore the existing fault first')\n        state = save({**state, 'fault':{'instanceId':target,'restoreAt':min(now+120,int(state['deadline']))}}, current)\n        ec2.stop_instances(InstanceIds=[target])\n        return status(state,fleet)\n    if action == 'restore':\n        fault = state.get('fault')\n        if fault and state.get('status')=='running' and now<int(state.get('deadline',0)):\n            target=next((i for i in fleet if i['InstanceId']==fault['instanceId']),None)\n            if target and target['State']['Name']=='stopped': ec2.start_instances(InstanceIds=[target['InstanceId']])\n            elif target and target['State']['Name']=='stopping': return status(state,fleet)\n            state=save({**state,'fault':None},current)\n        return status(state,fleet)\n    if action != 'tick': raise ValueError('Unsupported lab action')\n    if not state:\n        # Safe before the first session: unknown live lab instances must not run indefinitely.\n        if fleet: state=save({'status':'stopping','deadline':now,'fault':None},current);current={'pk':'session',**state}\n        else: return {'status':'off'}\n    if state.get('status') in ['starting','running'] and now>=int(state.get('deadline',0)):\n        state={**state,'status':'stopping','fault':None}\n    try:\n        if state.get('status')=='stopping': state=stop_resources(state,fleet)\n        elif state.get('status')=='starting': state=start_resources(state,fleet)\n        elif state.get('status')=='running':\n            fault=state.get('fault')\n            for i in fleet:\n                if i['State']['Name']=='stopped' and (not fault or i['InstanceId']!=fault['instanceId'] or now>=int(fault['restoreAt'])):\n                    ec2.start_instances(InstanceIds=[i['InstanceId']])\n            if fault and now>=int(fault['restoreAt']) and any(i['InstanceId']==fault['instanceId'] and i['State']['Name']=='running' for i in fleet):\n                state={**state,'fault':None}\n        elif state.get('status')=='off':\n            # Also enforce stop after RDS's automatic restart following seven stopped days.\n            state=stop_resources(state,fleet)\n        save(state,current)\n    except Exception as e:\n        print(json.dumps({'event':'lab_watchdog_error','type':type(e).__name__}))\n        raise\n    return {'status':state.get('status'),'deadline':state.get('deadline')}\n"
+        }
+      },
+      "DependsOn": "Log"
+    },
+    "Tick": {
+      "Type": "AWS::Events::Rule",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Retry shutdown every minute until EC2 and RDS are stopped.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "ScheduleExpression": "rate(1 minute)",
+        "State": "ENABLED",
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::GetAtt": [
+                "Controller",
+                "Arn"
+              ]
+            },
+            "Id": "Watchdog",
+            "Input": "{\"action\":\"tick\"}",
+            "RetryPolicy": {
+              "MaximumRetryAttempts": 2
+            }
+          }
+        ]
+      }
+    },
+    "TickPermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Only this scheduled rule can invoke via EventBridge.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Ref": "Controller"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Tick",
+            "Arn"
+          ]
+        }
+      }
+    },
+    "HttpApi": {
+      "Type": "AWS::ApiGatewayV2::Api",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Public HTTPS API Gateway to the existing router; no idle load-balancer charge.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "Name": "resilio-public",
+        "ProtocolType": "HTTP"
+      }
+    },
+    "Integration": {
+      "Type": "AWS::ApiGatewayV2::Integration",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Router forwards to healthy private EC2 app copies.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "ApiId": {
+          "Ref": "HttpApi"
+        },
+        "IntegrationType": "AWS_PROXY",
+        "IntegrationUri": "arn:aws:lambda:ap-south-1:509466247363:function:resilio-demo-api",
+        "PayloadFormatVersion": "2.0",
+        "TimeoutInMillis": 20000
+      }
+    },
+    "Route": {
+      "Type": "AWS::ApiGatewayV2::Route",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Forward website and API routes without a domain requirement.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "ApiId": {
+          "Ref": "HttpApi"
+        },
+        "RouteKey": "$default",
+        "Target": {
+          "Fn::Join": [
+            "",
+            [
+              "integrations/",
+              {
+                "Ref": "Integration"
+              }
+            ]
+          ]
+        }
+      }
+    },
+    "Stage": {
+      "Type": "AWS::ApiGatewayV2::Stage",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Bound public demo request rate.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "ApiId": {
+          "Ref": "HttpApi"
+        },
+        "StageName": "$default",
+        "AutoDeploy": true,
+        "DefaultRouteSettings": {
+          "ThrottlingBurstLimit": 20,
+          "ThrottlingRateLimit": 10
+        }
+      }
+    },
+    "GatewayPermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Invocation permission scoped to this public API.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": "resilio-demo-api",
+        "Principal": "apigateway.amazonaws.com",
+        "SourceArn": {
+          "Fn::Sub": "arn:aws:execute-api:ap-south-1:509466247363:${HttpApi}/*"
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "Controller": {
+      "Value": {
+        "Ref": "Controller"
+      }
+    },
+    "SessionTable": {
+      "Value": {
+        "Ref": "Sessions"
+      }
+    },
+    "PublicApi": {
+      "Value": {
+        "Fn::GetAtt": [
+          "HttpApi",
+          "ApiEndpoint"
+        ]
+      }
+    }
+  }
+}

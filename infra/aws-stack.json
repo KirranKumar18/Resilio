@@ -1,0 +1,722 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Resilio demo: HTTPS Lambda-hosted storefront and API, private PostgreSQL, monitoring and private deployment artifacts",
+  "Resources": {
+    "Vpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "10.42.0.0/16",
+        "EnableDnsSupport": true,
+        "EnableDnsHostnames": true,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "resilio-demo"
+          }
+        ]
+      }
+    },
+    "SubnetA": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "CidrBlock": "10.42.1.0/24",
+        "AvailabilityZone": {
+          "Fn::Select": [
+            0,
+            {
+              "Fn::GetAZs": ""
+            }
+          ]
+        },
+        "MapPublicIpOnLaunch": false
+      }
+    },
+    "SubnetB": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "CidrBlock": "10.42.2.0/24",
+        "AvailabilityZone": {
+          "Fn::Select": [
+            1,
+            {
+              "Fn::GetAZs": ""
+            }
+          ]
+        },
+        "MapPublicIpOnLaunch": false
+      }
+    },
+    "ApiSG": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Resilio API outbound PostgreSQL",
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 5432,
+            "ToPort": 5432,
+            "CidrIp": "10.42.0.0/16"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 3001,
+            "ToPort": 3001,
+            "DestinationSecurityGroupId": "sg-0e1bc6b53c7f07c38"
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Allow private database access and routing to the two EC2 copies.",
+          "must": "No public inbound rule; app egress only to its dedicated security group on TCP 3001."
+        }
+      }
+    },
+    "DbSG": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "PostgreSQL only from Resilio Lambda",
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 5432,
+            "ToPort": 5432,
+            "SourceSecurityGroupId": {
+              "Ref": "ApiSG"
+            }
+          }
+        ]
+      }
+    },
+    "DbSubnets": {
+      "Type": "AWS::RDS::DBSubnetGroup",
+      "Properties": {
+        "DBSubnetGroupDescription": "Resilio private database subnets",
+        "SubnetIds": [
+          {
+            "Ref": "SubnetA"
+          },
+          {
+            "Ref": "SubnetB"
+          }
+        ],
+        "DBSubnetGroupName": "resilio-store-dbsubnets-e7tgyipd0ben"
+      }
+    },
+    "DbParameters": {
+      "Type": "AWS::RDS::DBParameterGroup",
+      "Properties": {
+        "Description": "Resilio PostgreSQL TLS enforced",
+        "Family": "postgres18",
+        "Parameters": {
+          "rds.force_ssl": "1"
+        },
+        "DBParameterGroupName": "resilio-store-dbparameters-fosqraucncko"
+      }
+    },
+    "Database": {
+      "Type": "AWS::RDS::DBInstance",
+      "DeletionPolicy": "Snapshot",
+      "UpdateReplacePolicy": "Snapshot",
+      "Properties": {
+        "DBInstanceIdentifier": "resilio-demo-postgres",
+        "DBName": "resilio",
+        "Engine": "postgres",
+        "EngineVersion": "18.3",
+        "DBInstanceClass": "db.t4g.micro",
+        "AllocatedStorage": "20",
+        "StorageType": "gp3",
+        "StorageEncrypted": true,
+        "MasterUsername": "resilio_owner",
+        "ManageMasterUserPassword": true,
+        "EnableIAMDatabaseAuthentication": true,
+        "DBSubnetGroupName": {
+          "Ref": "DbSubnets"
+        },
+        "DBParameterGroupName": {
+          "Ref": "DbParameters"
+        },
+        "VPCSecurityGroups": [
+          {
+            "Ref": "DbSG"
+          }
+        ],
+        "PubliclyAccessible": false,
+        "MultiAZ": false,
+        "BackupRetentionPeriod": 1,
+        "CopyTagsToSnapshot": true,
+        "DeletionProtection": true,
+        "AutoMinorVersionUpgrade": true,
+        "EnableCloudwatchLogsExports": [
+          "postgresql"
+        ],
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "Resilio"
+          },
+          {
+            "Key": "Environment",
+            "Value": "demo"
+          },
+          {
+            "Key": "created_by",
+            "Value": "rds-oss-skill"
+          },
+          {
+            "Key": "generation_model",
+            "Value": "gpt-6"
+          }
+        ]
+      }
+    },
+    "SiteBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "BucketName": "resilio-store-sitebucket-fsonys1m3qsm"
+      }
+    },
+    "ApiRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
+        ],
+        "Policies": [
+          {
+            "PolicyName": "ResilioDatabaseConnect",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "rds-db:connect",
+                  "Resource": {
+                    "Fn::Sub": "arn:aws:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:${Database.DbiResourceId}/resilio_app"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "ApiLog": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": "/aws/lambda/resilio-demo-api",
+        "RetentionInDays": 14
+      }
+    },
+    "Api": {
+      "Type": "AWS::Lambda::Function",
+      "DependsOn": [
+        "ApiLog"
+      ],
+      "Properties": {
+        "FunctionName": "resilio-demo-api",
+        "Description": "Resilio products, demo orders and health checks",
+        "Runtime": "nodejs22.x",
+        "Architectures": [
+          "arm64"
+        ],
+        "Handler": "index.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "ApiRole",
+            "Arn"
+          ]
+        },
+        "MemorySize": 256,
+        "Timeout": 20,
+        "VpcConfig": {
+          "SubnetIds": [
+            {
+              "Ref": "SubnetA"
+            },
+            {
+              "Ref": "SubnetB"
+            }
+          ],
+          "SecurityGroupIds": [
+            {
+              "Ref": "ApiSG"
+            }
+          ]
+        },
+        "Environment": {
+          "Variables": {
+            "PGHOST": {
+              "Fn::GetAtt": [
+                "Database",
+                "Endpoint.Address"
+              ]
+            },
+            "PGDATABASE": "resilio",
+            "PGUSER": "resilio_app",
+            "PGPORT": "5432",
+            "NODE_ENV": "production",
+            "LAB_BACKENDS": "[{\"ip\": \"10.42.11.10\", \"zone\": \"ap-south-1a\"}, {\"ip\": \"10.42.12.10\", \"zone\": \"ap-south-1b\"}]"
+          }
+        },
+        "Code": {
+          "Fn::If": [
+            "HasApiPackage",
+            {
+              "S3Bucket": {
+                "Ref": "ApiCodeBucket"
+              },
+              "S3Key": "deploy/site-api.zip"
+            },
+            {
+              "ZipFile": "exports.handler=async()=>({statusCode:503,body:JSON.stringify({error:'Deployment in progress'})});"
+            }
+          ]
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Serve static dashboard and route product/order/health requests to two private EC2 app copies when LAB_BACKENDS is configured.",
+          "must": "Keep database private, retain public Function URL, and preserve idempotency keys during server failover."
+        }
+      }
+    },
+    "ApiUrl": {
+      "Type": "AWS::Lambda::Url",
+      "Properties": {
+        "TargetFunctionArn": {
+          "Ref": "Api"
+        },
+        "AuthType": "NONE",
+        "InvokeMode": "BUFFERED"
+      }
+    },
+    "ApiUrlPermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunctionUrl",
+        "FunctionName": {
+          "Ref": "Api"
+        },
+        "Principal": "*",
+        "FunctionUrlAuthType": "NONE"
+      }
+    },
+    "ApiInvokePermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Ref": "Api"
+        },
+        "Principal": "*",
+        "InvokedViaFunctionUrl": true
+      }
+    },
+    "ApiErrors": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "resilio-api-errors",
+        "AlarmDescription": "API execution errors; view in CloudWatch",
+        "Namespace": "AWS/Lambda",
+        "MetricName": "Errors",
+        "Dimensions": [
+          {
+            "Name": "FunctionName",
+            "Value": {
+              "Ref": "Api"
+            }
+          }
+        ],
+        "Statistic": "Sum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching"
+      }
+    },
+    "DbCpuAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "resilio-db-high-cpu",
+        "Namespace": "AWS/RDS",
+        "MetricName": "CPUUtilization",
+        "Dimensions": [
+          {
+            "Name": "DBInstanceIdentifier",
+            "Value": {
+              "Ref": "Database"
+            }
+          }
+        ],
+        "Statistic": "Average",
+        "Period": 300,
+        "EvaluationPeriods": 2,
+        "Threshold": 80,
+        "ComparisonOperator": "GreaterThanThreshold",
+        "TreatMissingData": "missing"
+      }
+    },
+    "DbStorageAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "resilio-db-low-storage",
+        "Namespace": "AWS/RDS",
+        "MetricName": "FreeStorageSpace",
+        "Dimensions": [
+          {
+            "Name": "DBInstanceIdentifier",
+            "Value": {
+              "Ref": "Database"
+            }
+          }
+        ],
+        "Statistic": "Minimum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 2147483648,
+        "ComparisonOperator": "LessThanThreshold",
+        "TreatMissingData": "missing"
+      }
+    },
+    "ProbeRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "HealthMetrics",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "cloudwatch:PutMetricData",
+                  "Resource": "*",
+                  "Condition": {
+                    "StringEquals": {
+                      "cloudwatch:namespace": "ResilioDemo"
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/resilio-demo-health:*"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "ProbeLog": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": "/aws/lambda/resilio-demo-health",
+        "RetentionInDays": 14
+      }
+    },
+    "Probe": {
+      "Type": "AWS::Lambda::Function",
+      "DependsOn": [
+        "ProbeLog"
+      ],
+      "Properties": {
+        "FunctionName": "resilio-demo-health",
+        "Runtime": "python3.13",
+        "Handler": "index.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "ProbeRole",
+            "Arn"
+          ]
+        },
+        "Timeout": 35,
+        "MemorySize": 128,
+        "Code": {
+          "ZipFile": "import json, os, time, urllib.request, boto3\ndef handler(event, context):\n    started=time.monotonic()\n    healthy=0\n    try:\n        with urllib.request.urlopen(os.environ['WEBSITE'].rstrip('/')+'/api/health',timeout=25) as response:\n            body=json.load(response)\n            healthy=int(response.status==200 and body.get('database')=='connected')\n    except Exception:\n        pass\n    duration=(time.monotonic()-started)*1000\n    boto3.client('cloudwatch').put_metric_data(Namespace='ResilioDemo',MetricData=[{'MetricName':'Healthy','Value':healthy,'Unit':'Count'},{'MetricName':'HealthLatency','Value':duration,'Unit':'Milliseconds'}])\n    print(json.dumps({'healthy':healthy,'durationMs':round(duration)}))\n    return {'healthy':healthy}\n"
+        },
+        "Environment": {
+          "Variables": {
+            "WEBSITE": {
+              "Fn::GetAtt": [
+                "ApiUrl",
+                "FunctionUrl"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "ProbeSchedule": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "resilio-demo-health",
+        "ScheduleExpression": "rate(5 minutes)",
+        "State": "ENABLED",
+        "Targets": [
+          {
+            "Id": "probe",
+            "Arn": {
+              "Fn::GetAtt": [
+                "Probe",
+                "Arn"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "ProbePermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Ref": "Probe"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "ProbeSchedule",
+            "Arn"
+          ]
+        }
+      }
+    },
+    "AvailabilityAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "resilio-site-unhealthy",
+        "AlarmDescription": "Public website/API/database health failed two consecutive five-minute probes",
+        "Namespace": "ResilioDemo",
+        "MetricName": "Healthy",
+        "Statistic": "Minimum",
+        "Period": 300,
+        "EvaluationPeriods": 2,
+        "DatapointsToAlarm": 2,
+        "Threshold": 1,
+        "ComparisonOperator": "LessThanThreshold",
+        "TreatMissingData": "breaching"
+      }
+    },
+    "ApiServiceMetric": {
+      "Type": "AWS::Logs::MetricFilter",
+      "Properties": {
+        "LogGroupName": {
+          "Ref": "ApiLog"
+        },
+        "FilterPattern": "{ $.event = \"request\" && $.status >= 500 }",
+        "MetricTransformations": [
+          {
+            "MetricNamespace": "ResilioDemo",
+            "MetricName": "Api5xx",
+            "MetricValue": "1",
+            "DefaultValue": 0
+          }
+        ]
+      }
+    },
+    "ApiServiceAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "resilio-api-service-errors",
+        "Namespace": "ResilioDemo",
+        "MetricName": "Api5xx",
+        "Statistic": "Sum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching"
+      }
+    },
+    "DbMemoryAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "resilio-db-low-memory",
+        "Namespace": "AWS/RDS",
+        "MetricName": "FreeableMemory",
+        "Dimensions": [
+          {
+            "Name": "DBInstanceIdentifier",
+            "Value": {
+              "Ref": "Database"
+            }
+          }
+        ],
+        "Statistic": "Average",
+        "Period": 300,
+        "EvaluationPeriods": 2,
+        "Threshold": 104857600,
+        "ComparisonOperator": "LessThanThreshold",
+        "TreatMissingData": "missing"
+      }
+    },
+    "Dashboard": {
+      "Type": "AWS::CloudWatch::Dashboard",
+      "Properties": {
+        "DashboardName": "Resilio",
+        "DashboardBody": {
+          "Fn::Sub": "{\"widgets\":[{\"type\":\"text\",\"x\":0,\"y\":0,\"width\":24,\"height\":2,\"properties\":{\"markdown\":\"# Resilio e-commerce demo\\nWebsite: ${ApiUrl.FunctionUrl}\\nA public HTTPS health probe checks the API and PostgreSQL every 5 minutes. Alarms are visible in CloudWatch; email/SMS destinations are not configured.\"}},{\"type\":\"metric\",\"x\":0,\"y\":2,\"width\":12,\"height\":6,\"properties\":{\"title\":\"Website and database availability\",\"region\":\"ap-south-1\",\"stat\":\"Average\",\"period\":300,\"view\":\"timeSeries\",\"metrics\":[[\"ResilioDemo\",\"Healthy\"]]}},{\"type\":\"metric\",\"x\":12,\"y\":2,\"width\":12,\"height\":6,\"properties\":{\"title\":\"API requests and server errors\",\"region\":\"ap-south-1\",\"stat\":\"Sum\",\"period\":300,\"view\":\"timeSeries\",\"metrics\":[[\"AWS/Lambda\",\"Invocations\",\"FunctionName\",\"resilio-demo-api\"],[\"AWS/Lambda\",\"Errors\",\"FunctionName\",\"resilio-demo-api\"],[\"ResilioDemo\",\"Api5xx\"]]}},{\"type\":\"metric\",\"x\":0,\"y\":8,\"width\":12,\"height\":6,\"properties\":{\"title\":\"PostgreSQL CPU (%)\",\"region\":\"ap-south-1\",\"stat\":\"Average\",\"period\":300,\"view\":\"timeSeries\",\"metrics\":[[\"AWS/RDS\",\"CPUUtilization\",\"DBInstanceIdentifier\",\"resilio-demo-postgres\"]]}},{\"type\":\"metric\",\"x\":12,\"y\":8,\"width\":12,\"height\":6,\"properties\":{\"title\":\"PostgreSQL connections\",\"region\":\"ap-south-1\",\"stat\":\"Average\",\"period\":300,\"view\":\"timeSeries\",\"metrics\":[[\"AWS/RDS\",\"DatabaseConnections\",\"DBInstanceIdentifier\",\"resilio-demo-postgres\"]]}},{\"type\":\"metric\",\"x\":0,\"y\":14,\"width\":12,\"height\":6,\"properties\":{\"title\":\"PostgreSQL free memory and storage (bytes)\",\"region\":\"ap-south-1\",\"stat\":\"Average\",\"period\":300,\"view\":\"timeSeries\",\"metrics\":[[\"AWS/RDS\",\"FreeableMemory\",\"DBInstanceIdentifier\",\"resilio-demo-postgres\"],[\"AWS/RDS\",\"FreeStorageSpace\",\"DBInstanceIdentifier\",\"resilio-demo-postgres\"]]}},{\"type\":\"metric\",\"x\":12,\"y\":14,\"width\":12,\"height\":6,\"properties\":{\"title\":\"API execution duration (ms)\",\"region\":\"ap-south-1\",\"stat\":\"Average\",\"period\":300,\"view\":\"timeSeries\",\"metrics\":[[\"AWS/Lambda\",\"Duration\",\"FunctionName\",\"resilio-demo-api\"]]}}]}"
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "Website": {
+      "Value": {
+        "Fn::GetAtt": [
+          "ApiUrl",
+          "FunctionUrl"
+        ]
+      }
+    },
+    "Bucket": {
+      "Value": {
+        "Ref": "SiteBucket"
+      }
+    },
+    "DatabaseEndpoint": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Database",
+          "Endpoint.Address"
+        ]
+      }
+    },
+    "DatabaseSecretArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "Database",
+          "MasterUserSecret.SecretArn"
+        ]
+      }
+    },
+    "ApiRoleArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "ApiRole",
+          "Arn"
+        ]
+      }
+    },
+    "ApiSecurityGroup": {
+      "Value": {
+        "Ref": "ApiSG"
+      }
+    },
+    "SubnetA": {
+      "Value": {
+        "Ref": "SubnetA"
+      }
+    },
+    "SubnetB": {
+      "Value": {
+        "Ref": "SubnetB"
+      }
+    },
+    "ApiUrl": {
+      "Value": {
+        "Fn::GetAtt": [
+          "ApiUrl",
+          "FunctionUrl"
+        ]
+      }
+    },
+    "Monitoring": {
+      "Value": {
+        "Fn::Sub": "https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards/dashboard/Resilio"
+      }
+    }
+  },
+  "Parameters": {
+    "ApiCodeBucket": {
+      "Type": "String",
+      "Default": "",
+      "Description": "Existing deployment bucket after the initial bootstrap; leave empty only for initial infrastructure creation."
+    }
+  },
+  "Conditions": {
+    "HasApiPackage": {
+      "Fn::Not": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "ApiCodeBucket"
+            },
+            ""
+          ]
+        }
+      ]
+    }
+  }
+}

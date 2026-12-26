@@ -1,0 +1,400 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Two Resilio Docker app servers in Mumbai AZ a and b. Shared private PostgreSQL. No SSH, public app ingress, database failover or managed Kubernetes. Controller deployed before servers.",
+  "Resources": {
+    "Gateway": {
+      "Type": "AWS::EC2::InternetGateway",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Outbound package/image downloads without a billed NAT gateway.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "resilio:lab",
+            "Value": "resilio-phase1"
+          }
+        ]
+      }
+    },
+    "Attach": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Attach outbound gateway to existing VPC without changing DB subnet routes.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "VpcId": "vpc-0ea3e6c713419f024",
+        "InternetGatewayId": {
+          "Ref": "Gateway"
+        }
+      }
+    },
+    "Routes": {
+      "Type": "AWS::EC2::RouteTable",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Dedicated app subnet routes; isolated DB subnets remain isolated.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "VpcId": "vpc-0ea3e6c713419f024",
+        "Tags": [
+          {
+            "Key": "resilio:lab",
+            "Value": "resilio-phase1"
+          }
+        ]
+      }
+    },
+    "InternetRoute": {
+      "Type": "AWS::EC2::Route",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Internet egress for management; ingress still security-group restricted.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "Routes"
+        },
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "GatewayId": {
+          "Ref": "Gateway"
+        }
+      },
+      "DependsOn": "Attach"
+    },
+    "AppSG": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "No public HTTP/SSH port; router is the only app ingress source.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "GroupDescription": "Private Resilio app traffic only from existing router Lambda",
+        "VpcId": "vpc-0ea3e6c713419f024",
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 3001,
+            "ToPort": 3001,
+            "SourceSecurityGroupId": "sg-09f4db83071a70913"
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "resilio:lab",
+            "Value": "resilio-phase1"
+          }
+        ]
+      }
+    },
+    "DBIngress": {
+      "Type": "AWS::EC2::SecurityGroupIngress",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Permit app instances to reach existing private database only.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "GroupId": "sg-010496da9bb450d02",
+        "IpProtocol": "tcp",
+        "FromPort": 5432,
+        "ToPort": 5432,
+        "SourceSecurityGroupId": {
+          "Ref": "AppSG"
+        }
+      }
+    },
+    "InstanceRole": {
+      "Type": "AWS::IAM::Role",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Dedicated service role with scoped mutations.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "ResilioPhase1",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "s3:GetObject",
+                  "Resource": "arn:aws:s3:::resilio-store-sitebucket-fsonys1m3qsm/deploy/resilio-cloud-v1.tar.gz"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "rds-db:connect",
+                  "Resource": "arn:aws:rds-db:ap-south-1:509466247363:dbuser:db-6UYK5JHJPERIR4EECN54FY2YQY/resilio_app"
+                }
+              ]
+            }
+          }
+        ],
+        "ManagedPolicyArns": [
+          "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+        ]
+      }
+    },
+    "Profile": {
+      "Type": "AWS::IAM::InstanceProfile",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Short-lived instance credentials; no access keys in user data or images.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "Roles": [
+          {
+            "Ref": "InstanceRole"
+          }
+        ]
+      }
+    },
+    "SubnetA": {
+      "Type": "AWS::EC2::Subnet",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Separate real Availability Zone; only outbound public connectivity.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "VpcId": "vpc-0ea3e6c713419f024",
+        "AvailabilityZone": "ap-south-1a",
+        "CidrBlock": "10.42.11.0/24",
+        "MapPublicIpOnLaunch": true,
+        "Tags": [
+          {
+            "Key": "resilio:lab",
+            "Value": "resilio-phase1"
+          }
+        ]
+      }
+    },
+    "RouteA": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Keep app egress separate from RDS subnet routing.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "SubnetId": {
+          "Ref": "SubnetA"
+        },
+        "RouteTableId": {
+          "Ref": "Routes"
+        }
+      }
+    },
+    "ServerA": {
+      "Type": "AWS::EC2::Instance",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Docker app server; root disk retained across Stop/Start; database stays separate.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "ImageId": "ami-0960c2f9139091f16",
+        "InstanceType": "t3.small",
+        "IamInstanceProfile": {
+          "Ref": "Profile"
+        },
+        "NetworkInterfaces": [
+          {
+            "DeviceIndex": "0",
+            "AssociatePublicIpAddress": true,
+            "SubnetId": {
+              "Ref": "SubnetA"
+            },
+            "PrivateIpAddress": "10.42.11.10",
+            "GroupSet": [
+              {
+                "Ref": "AppSG"
+              }
+            ]
+          }
+        ],
+        "CreditSpecification": {
+          "CPUCredits": "standard"
+        },
+        "MetadataOptions": {
+          "HttpTokens": "required",
+          "HttpPutResponseHopLimit": 2
+        },
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "VolumeSize": 20,
+              "VolumeType": "gp3",
+              "Encrypted": true,
+              "DeleteOnTermination": true
+            }
+          }
+        ],
+        "UserData": "IyEvYmluL2Jhc2gKc2V0IC1ldXhvIHBpcGVmYWlsCmRuZiBpbnN0YWxsIC15IGRvY2tlciBhd3NjbGktMgpzeXN0ZW1jdGwgZW5hYmxlIC0tbm93IGRvY2tlcgphd3MgczMgY3AgczM6Ly9yZXNpbGlvLXN0b3JlLXNpdGVidWNrZXQtZnNvbnlzMW0zcXNtL2RlcGxveS9yZXNpbGlvLWNsb3VkLXYxLnRhci5neiAvb3B0L3Jlc2lsaW8taW1hZ2UudGFyLmd6IC0tcmVnaW9uIGFwLXNvdXRoLTEKZG9ja2VyIGxvYWQgLWkgL29wdC9yZXNpbGlvLWltYWdlLnRhci5negpUT0tFTj0kKGN1cmwgLS1mYWlsIC1zIC1YIFBVVCAtSCAnWC1hd3MtZWMyLW1ldGFkYXRhLXRva2VuLXR0bC1zZWNvbmRzOiA2MCcgaHR0cDovLzE2OS4yNTQuMTY5LjI1NC9sYXRlc3QvYXBpL3Rva2VuKQpOT0RFX0lEPSQoY3VybCAtLWZhaWwgLXMgLUggIlgtYXdzLWVjMi1tZXRhZGF0YS10b2tlbjogJFRPS0VOIiBodHRwOi8vMTY5LjI1NC4xNjkuMjU0L2xhdGVzdC9tZXRhLWRhdGEvaW5zdGFuY2UtaWQpCmRvY2tlciBydW4gLWQgLS1uYW1lIHJlc2lsaW8gLS1yZXN0YXJ0IHVubGVzcy1zdG9wcGVkIC0tcmVhZC1vbmx5IC0tdG1wZnMgL3RtcCAtLWNhcC1kcm9wIEFMTCAtLXNlY3VyaXR5LW9wdCBuby1uZXctcHJpdmlsZWdlczp0cnVlIC1wIDMwMDE6MzAwMSAtZSBEQl9BVVRIPWlhbSAtZSBBV1NfUkVHSU9OPWFwLXNvdXRoLTEgLWUgUEdIT1NUPXJlc2lsaW8tZGVtby1wb3N0Z3Jlcy5jbjhpMG8yODZkdXouYXAtc291dGgtMS5yZHMuYW1hem9uYXdzLmNvbSAtZSBQR0RBVEFCQVNFPXJlc2lsaW8gLWUgUEdVU0VSPXJlc2lsaW9fYXBwIC1lIE5PREVfSUQ9JE5PREVfSUQgLWUgTk9ERV9BWj1hcC1zb3V0aC0xYSByZXNpbGlvLWNsb3VkOjEuMC4wCg==",
+        "Tags": [
+          {
+            "Key": "resilio:lab",
+            "Value": "resilio-phase1"
+          },
+          {
+            "Key": "Name",
+            "Value": "resilio-cloud-a"
+          }
+        ]
+      },
+      "DependsOn": [
+        "InternetRoute",
+        "RouteA",
+        "DBIngress"
+      ]
+    },
+    "SubnetB": {
+      "Type": "AWS::EC2::Subnet",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Separate real Availability Zone; only outbound public connectivity.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "VpcId": "vpc-0ea3e6c713419f024",
+        "AvailabilityZone": "ap-south-1b",
+        "CidrBlock": "10.42.12.0/24",
+        "MapPublicIpOnLaunch": true,
+        "Tags": [
+          {
+            "Key": "resilio:lab",
+            "Value": "resilio-phase1"
+          }
+        ]
+      }
+    },
+    "RouteB": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Keep app egress separate from RDS subnet routing.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "SubnetId": {
+          "Ref": "SubnetB"
+        },
+        "RouteTableId": {
+          "Ref": "Routes"
+        }
+      }
+    },
+    "ServerB": {
+      "Type": "AWS::EC2::Instance",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Docker app server; root disk retained across Stop/Start; database stays separate.",
+          "must": "Resilio phase 1 only; preserve shared database and existing Lambda URLs."
+        }
+      },
+      "Properties": {
+        "ImageId": "ami-0960c2f9139091f16",
+        "InstanceType": "t3.small",
+        "IamInstanceProfile": {
+          "Ref": "Profile"
+        },
+        "NetworkInterfaces": [
+          {
+            "DeviceIndex": "0",
+            "AssociatePublicIpAddress": true,
+            "SubnetId": {
+              "Ref": "SubnetB"
+            },
+            "PrivateIpAddress": "10.42.12.10",
+            "GroupSet": [
+              {
+                "Ref": "AppSG"
+              }
+            ]
+          }
+        ],
+        "CreditSpecification": {
+          "CPUCredits": "standard"
+        },
+        "MetadataOptions": {
+          "HttpTokens": "required",
+          "HttpPutResponseHopLimit": 2
+        },
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "VolumeSize": 20,
+              "VolumeType": "gp3",
+              "Encrypted": true,
+              "DeleteOnTermination": true
+            }
+          }
+        ],
+        "UserData": "IyEvYmluL2Jhc2gKc2V0IC1ldXhvIHBpcGVmYWlsCmRuZiBpbnN0YWxsIC15IGRvY2tlciBhd3NjbGktMgpzeXN0ZW1jdGwgZW5hYmxlIC0tbm93IGRvY2tlcgphd3MgczMgY3AgczM6Ly9yZXNpbGlvLXN0b3JlLXNpdGVidWNrZXQtZnNvbnlzMW0zcXNtL2RlcGxveS9yZXNpbGlvLWNsb3VkLXYxLnRhci5neiAvb3B0L3Jlc2lsaW8taW1hZ2UudGFyLmd6IC0tcmVnaW9uIGFwLXNvdXRoLTEKZG9ja2VyIGxvYWQgLWkgL29wdC9yZXNpbGlvLWltYWdlLnRhci5negpUT0tFTj0kKGN1cmwgLS1mYWlsIC1zIC1YIFBVVCAtSCAnWC1hd3MtZWMyLW1ldGFkYXRhLXRva2VuLXR0bC1zZWNvbmRzOiA2MCcgaHR0cDovLzE2OS4yNTQuMTY5LjI1NC9sYXRlc3QvYXBpL3Rva2VuKQpOT0RFX0lEPSQoY3VybCAtLWZhaWwgLXMgLUggIlgtYXdzLWVjMi1tZXRhZGF0YS10b2tlbjogJFRPS0VOIiBodHRwOi8vMTY5LjI1NC4xNjkuMjU0L2xhdGVzdC9tZXRhLWRhdGEvaW5zdGFuY2UtaWQpCmRvY2tlciBydW4gLWQgLS1uYW1lIHJlc2lsaW8gLS1yZXN0YXJ0IHVubGVzcy1zdG9wcGVkIC0tcmVhZC1vbmx5IC0tdG1wZnMgL3RtcCAtLWNhcC1kcm9wIEFMTCAtLXNlY3VyaXR5LW9wdCBuby1uZXctcHJpdmlsZWdlczp0cnVlIC1wIDMwMDE6MzAwMSAtZSBEQl9BVVRIPWlhbSAtZSBBV1NfUkVHSU9OPWFwLXNvdXRoLTEgLWUgUEdIT1NUPXJlc2lsaW8tZGVtby1wb3N0Z3Jlcy5jbjhpMG8yODZkdXouYXAtc291dGgtMS5yZHMuYW1hem9uYXdzLmNvbSAtZSBQR0RBVEFCQVNFPXJlc2lsaW8gLWUgUEdVU0VSPXJlc2lsaW9fYXBwIC1lIE5PREVfSUQ9JE5PREVfSUQgLWUgTk9ERV9BWj1hcC1zb3V0aC0xYiByZXNpbGlvLWNsb3VkOjEuMC4wCg==",
+        "Tags": [
+          {
+            "Key": "resilio:lab",
+            "Value": "resilio-phase1"
+          },
+          {
+            "Key": "Name",
+            "Value": "resilio-cloud-b"
+          }
+        ]
+      },
+      "DependsOn": [
+        "InternetRoute",
+        "RouteB",
+        "DBIngress"
+      ]
+    }
+  },
+  "Outputs": {
+    "ServerA": {
+      "Value": {
+        "Ref": "ServerA"
+      }
+    },
+    "ServerB": {
+      "Value": {
+        "Ref": "ServerB"
+      }
+    }
+  }
+}

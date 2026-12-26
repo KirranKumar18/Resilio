@@ -1,0 +1,13 @@
+{
+  "name": "resilio-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node local.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/rds-signer": "^3.0.0",
+    "pg": "^8.0.0"
+  }
+}

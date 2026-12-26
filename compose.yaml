@@ -1,0 +1,65 @@
+name: resilio-client
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: resilio
+      POSTGRES_USER: resilio_owner
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_owner
+    secrets: [db_owner]
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U resilio_owner -d resilio"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    networks: [database]
+  init:
+    image: resilio-app:1.0.0
+    build: .
+    command: [node, init-local.mjs]
+    environment:
+      PGHOST: db
+      DB_OWNER_PASSWORD_FILE: /run/secrets/db_owner
+      PGPASSWORD_FILE: /run/secrets/db_app
+    secrets: [db_owner, db_app]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [database]
+  app:
+    image: resilio-app:1.0.0
+    build: .
+    environment:
+      PGHOST: db
+      PGDATABASE: resilio
+      PGUSER: resilio_app
+      PGPASSWORD_FILE: /run/secrets/db_app
+      DASHBOARD_TOKEN_FILE: /run/secrets/dashboard
+    secrets: [db_app, dashboard]
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-3000}:3001"
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [web, database]
+networks:
+  web:
+  database:
+    internal: true
+volumes:
+  postgres_data:
+secrets:
+  db_owner:
+    file: ./.secrets/db_owner
+  db_app:
+    file: ./.secrets/db_app
+  dashboard:
+    file: ./.secrets/dashboard

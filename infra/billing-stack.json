@@ -1,0 +1,167 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Reference: Resilio daily account billing snapshot. Live provisioning uses direct AWS APIs.",
+  "Resources": {
+    "Log": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": "/aws/lambda/resilio-billing-collector",
+        "RetentionInDays": 14
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Collect only this account billing once daily; dashboard refresh reads saved data.",
+          "must": "No billing changes, payments, account conversion or public collector endpoint."
+        }
+      }
+    },
+    "Role": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "resilio-billing-collector",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "ReadAccountBillingWriteSnapshot",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ce:GetCostAndUsage",
+                    "freetier:GetAccountPlanState"
+                  ],
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject",
+                    "s3:PutObject"
+                  ],
+                  "Resource": [
+                    "arn:aws:s3:::resilio-store-sitebucket-fsonys1m3qsm/monitoring/billing.json",
+                    "arn:aws:s3:::resilio-store-sitebucket-fsonys1m3qsm/monitoring/billing-lock.json"
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": "arn:aws:logs:ap-south-1:509466247363:log-group:/aws/lambda/resilio-billing-collector:*"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Collect only this account billing once daily; dashboard refresh reads saved data.",
+          "must": "No billing changes, payments, account conversion or public collector endpoint."
+        }
+      }
+    },
+    "Collector": {
+      "Type": "AWS::Lambda::Function",
+      "DependsOn": "Log",
+      "Properties": {
+        "FunctionName": "resilio-billing-collector",
+        "Runtime": "python3.13",
+        "Architectures": [
+          "arm64"
+        ],
+        "Handler": "index.handler",
+        "MemorySize": 128,
+        "Timeout": 60,
+        "Role": {
+          "Fn::GetAtt": [
+            "Role",
+            "Arn"
+          ]
+        },
+        "Environment": {
+          "Variables": {
+            "ACCOUNT_ID": "509466247363",
+            "BILLING_BUCKET": "resilio-store-sitebucket-fsonys1m3qsm"
+          }
+        },
+        "Code": {
+          "ZipFile": "\"\"\"Daily, account-scoped billing snapshot. Never invoked by browser refreshes.\"\"\"\nimport datetime\nfrom decimal import Decimal\nimport json\nimport os\nimport boto3\n\nKEY = 'monitoring/billing.json'\nLOCK_KEY = 'monitoring/billing-lock.json'\nZERO = Decimal('0')\n\ndef amounts():\n    return {'charges': ZERO, 'creditsAndRefunds': ZERO, 'net': ZERO}\n\ndef serialize_amounts(values):\n    return {key: str(value) for key, value in values.items()}\n\ndef summarize(pages, account, start, end, collected_at):\n    totals = amounts()\n    services = {}\n    days = {}\n    seen = set()\n    count = 0\n    currencies = set()\n    for page in pages:\n        for period in page.get('ResultsByTime', []):\n            date = period['TimePeriod']['Start']\n            if not start <= date < end:\n                raise ValueError('Unexpected billing date')\n            day = days.setdefault(date, {**amounts(), 'reported': False, 'estimated': False})\n            day['estimated'] |= period.get('Estimated', False)\n            for group in period.get('Groups', []):\n                service, record_type = group['Keys']\n                # A group may appear only once per day, including across pages.\n                key = (date, service, record_type)\n                if key in seen:\n                    raise ValueError('Duplicate cost group')\n                seen.add(key)\n                metric = group['Metrics']['UnblendedCost']\n                currencies.add(metric['Unit'])\n                value = Decimal(metric['Amount'])\n                if not value.is_finite():\n                    raise ValueError('Invalid cost amount')\n                bucket = 'creditsAndRefunds' if record_type in ['Credit', 'Refund'] else 'charges'\n                row = services.setdefault(service, amounts())\n                for aggregate in [totals, day, row]:\n                    aggregate[bucket] += value\n                    aggregate['net'] += value\n                day['reported'] = True\n                count += 1\n            if not period.get('Groups'):\n                for metric in period.get('Total', {}).values():\n                    if Decimal(metric['Amount']) != ZERO:\n                        raise ValueError('Ungrouped cost cannot be assigned to services')\n    if len(currencies) > 1:\n        raise ValueError('Cannot combine currencies')\n    daily = []\n    date = datetime.date.fromisoformat(start)\n    while date.isoformat() < end:\n        key = date.isoformat()\n        day = days.get(key)\n        reported = bool(day and day['reported'])\n        daily.append({'date': key, 'reported': reported,\n                      'estimated': day['estimated'] if day else True,\n                      **(serialize_amounts({k:day[k] for k in amounts()}) if reported else {k:None for k in amounts()})})\n        date += datetime.timedelta(days=1)\n    return {'schemaVersion': 1, 'status': 'available' if count else 'no-data',\n            'accountId': account, 'scope': 'account', 'currency': next(iter(currencies), 'USD'),\n            'period': {'start':start, 'endExclusive':end}, 'collectedAt': collected_at,\n            'estimated': any(d['estimated'] for d in daily),\n            'totals': serialize_amounts(totals) if count else None,\n            'services': [{'name':name, **serialize_amounts(row)} for name,row in\n                         sorted(services.items(), key=lambda item:(-item[1]['charges'],item[0]))],\n            'daily': daily}\n\ndef safe_plan(raw):\n    balance = raw.get('accountPlanRemainingCredits')\n    expires = raw.get('accountPlanExpirationDate')\n    return {'type':raw.get('accountPlanType'), 'status':raw.get('accountPlanStatus'),\n            'remainingCredits': {'amount':str(balance['amount']), 'currency':balance['unit']} if balance else None,\n            'expiresAt':expires.isoformat() if hasattr(expires, 'isoformat') else expires}\n\ndef acquire_lock(storage, bucket, now):\n    # Conditional S3 writes bound duplicate invocations without reserving scarce Lambda concurrency.\n    condition = {'IfNoneMatch':'*'}\n    try:\n        existing = storage.get_object(Bucket=bucket, Key=LOCK_KEY)\n        lease = json.loads(existing['Body'].read())\n        if int(lease['expiresAt']) > int(now.timestamp()):\n            return False\n        condition = {'IfMatch':existing['ETag']}\n    except storage.exceptions.NoSuchKey:\n        pass\n    try:\n        storage.put_object(Bucket=bucket, Key=LOCK_KEY,\n                           Body=json.dumps({'expiresAt':int(now.timestamp())+300}).encode(),\n                           ContentType='application/json', ServerSideEncryption='AES256', **condition)\n        return True\n    except Exception as error:\n        if getattr(error, 'response', {}).get('Error', {}).get('Code') in ['PreconditionFailed','ConditionalRequestConflict']:\n            return False\n        raise\n\ndef handler(event, context):\n    now = datetime.datetime.now(datetime.timezone.utc)\n    today = now.date()\n    account = os.environ['ACCOUNT_ID']\n    bucket = os.environ['BILLING_BUCKET']\n    storage = boto3.client('s3')\n    previous = None\n    try:\n        previous = json.loads(storage.get_object(Bucket=bucket, Key=KEY)['Body'].read())\n    except storage.exceptions.NoSuchKey:\n        pass\n    # Durable deduplication across Lambda cold starts and schedule retries.\n    if (previous and previous.get('accountId') == account\n            and previous.get('collection', {}).get('status') == 'ok'\n            and previous.get('lastAttemptAt', '')[:10] == today.isoformat()):\n        return {'status':'already-checked-today'}\n    if not acquire_lock(storage, bucket, now):\n        return {'status':'collection-already-in-progress'}\n    start = today.replace(day=1).isoformat()\n    end = (today + datetime.timedelta(days=1)).isoformat()\n    stamp = now.isoformat()\n    plan = None\n    plan_error = None\n    try:\n        raw_plan = boto3.client('freetier', region_name='us-east-1').get_account_plan_state()\n        if raw_plan['accountId'] != account:\n            raise ValueError('Unexpected credit account')\n        plan = safe_plan(raw_plan)\n    except Exception as error:\n        plan_error = type(error).__name__\n    try:\n        client = boto3.client('ce', region_name='us-east-1')\n        params = {'TimePeriod':{'Start':start, 'End':end}, 'Granularity':'DAILY',\n                  'Metrics':['UnblendedCost'],\n                  'Filter':{'Dimensions':{'Key':'LINKED_ACCOUNT','Values':[account]}},\n                  'GroupBy':[{'Type':'DIMENSION','Key':'SERVICE'},{'Type':'DIMENSION','Key':'RECORD_TYPE'}]}\n        pages = []\n        tokens = set()\n        while True:\n            page = client.get_cost_and_usage(**params)\n            pages.append(page)\n            token = page.get('NextPageToken')\n            if not token:\n                break\n            if token in tokens:\n                raise ValueError('Repeated billing page')\n            tokens.add(token)\n            params['NextPageToken'] = token\n        report = summarize(pages, account, start, end, stamp)\n        report.update(plan=plan, planUnavailable=plan_error is not None, lastAttemptAt=stamp,\n                      collection={'status':'ok', 'costExplorerPages':len(pages)})\n    except Exception as error:\n        print(json.dumps({'event':'billing_collection_error','type':type(error).__name__}))\n        # Preserve good amounts and their original timestamp if a later query fails.\n        report = previous if previous and previous.get('accountId') == account else {\n            'schemaVersion':1, 'status':'unavailable', 'accountId':account, 'scope':'account',\n            'currency':'USD', 'period':{'start':start,'endExclusive':end}, 'collectedAt':None,\n            'totals':None, 'services':[], 'daily':[], 'estimated':True}\n        report.update(lastAttemptAt=stamp, collection={'status':'error'},\n                      plan=plan or report.get('plan'), planUnavailable=plan_error is not None)\n    report['nextCheckAt'] = datetime.datetime.combine(today+datetime.timedelta(days=1), datetime.time(0,15), datetime.timezone.utc).isoformat()\n    storage.put_object(Bucket=bucket, Key=KEY, Body=json.dumps(report).encode(),\n                       ContentType='application/json', ServerSideEncryption='AES256')\n    return {'status':report['status'], 'collection':report['collection']}\n"
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Collect only this account billing once daily; dashboard refresh reads saved data.",
+          "must": "No billing changes, payments, account conversion or public collector endpoint."
+        }
+      }
+    },
+    "Daily": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "resilio-billing-daily",
+        "ScheduleExpression": "cron(15 0 * * ? *)",
+        "State": "ENABLED",
+        "Targets": [
+          {
+            "Id": "DailyBilling",
+            "Arn": {
+              "Fn::GetAtt": [
+                "Collector",
+                "Arn"
+              ]
+            },
+            "Input": "{}",
+            "RetryPolicy": {
+              "MaximumRetryAttempts": 2,
+              "MaximumEventAgeInSeconds": 3600
+            }
+          }
+        ]
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Collect only this account billing once daily; dashboard refresh reads saved data.",
+          "must": "No billing changes, payments, account conversion or public collector endpoint."
+        }
+      }
+    },
+    "Permission": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "Collector"
+        },
+        "Action": "lambda:InvokeFunction",
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Daily",
+            "Arn"
+          ]
+        }
+      },
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Collect only this account billing once daily; dashboard refresh reads saved data.",
+          "must": "No billing changes, payments, account conversion or public collector endpoint."
+        }
+      }
+    }
+  }
+}

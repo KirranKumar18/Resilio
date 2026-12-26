@@ -1,0 +1,46 @@
+{
+  "controller": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": "rds:RestoreDBInstanceToPointInTime",
+        "Resource": [
+          "arn:aws:rds:ap-south-1:509466247363:db:resilio-demo-postgres",
+          "arn:aws:rds:ap-south-1:509466247363:db:resilio-pitr-test",
+          "arn:aws:rds:ap-south-1:509466247363:subgrp:resilio-store-dbsubnets-e7tgyipd0ben",
+          "arn:aws:rds:ap-south-1:509466247363:pg:default.postgres18",
+          "arn:aws:rds:ap-south-1:509466247363:og:default:postgres-18"
+        ],
+        "Condition": { "BoolIfExists": { "rds:PubliclyAccessible": "false", "rds:MultiAz": "false" } }
+      },
+      {
+        "Effect": "Allow",
+        "Action": "rds:AddTagsToResource",
+        "Resource": "arn:aws:rds:ap-south-1:509466247363:db:resilio-pitr-test",
+        "Condition": { "StringEquals": { "aws:RequestTag/resilio:purpose": "resilio-pitr-test" } }
+      },
+      {
+        "Effect": "Allow",
+        "Action": "rds:DescribeDBInstances",
+        "Resource": "arn:aws:rds:ap-south-1:509466247363:db:resilio-pitr-test"
+      },
+      {
+        "Effect": "Allow",
+        "Action": "rds:DeleteDBInstance",
+        "Resource": "arn:aws:rds:ap-south-1:509466247363:db:resilio-pitr-test",
+        "Condition": { "StringEquals": { "aws:ResourceTag/resilio:purpose": "resilio-pitr-test" } }
+      }
+    ]
+  },
+  "router": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": "rds-db:connect",
+        "Resource": "arn:aws:rds-db:ap-south-1:509466247363:dbuser:*/resilio_recovery_probe"
+      }
+    ]
+  }
+}
