@@ -74,7 +74,8 @@ def reply(status, body, origin):
 
 def health():
     started = time.monotonic()
-    result = {'website': 'unavailable', 'api': 'unavailable', 'database': 'unavailable'}
+    # A failed router or unreachable EC2 node gives no direct evidence about PostgreSQL.
+    result = {'website': 'unavailable', 'api': 'unavailable', 'database': 'unconfirmed'}
     def website_check():
         try:
             with urllib.request.urlopen(os.environ['WEBSITE'].rstrip('/') + '/', timeout=15) as r:
@@ -245,9 +246,16 @@ def handler(event, context):
                 if len(raw) > 2048 or not headers.get('content-type', '').startswith('application/json'):
                     return reply(400, {'error': 'Send a small JSON lab action.'}, origin)
                 action = json.loads(raw)
-                if not isinstance(action, dict) or action.get('action') not in ['start','stop','fault','restore','traffic']:
+                if not isinstance(action, dict) or action.get('action') not in ['start','stop','fault','restore','traffic','drill']:
                     return reply(400, {'error': 'Unsupported lab action.'}, origin)
-                if action['action'] == 'traffic':
+                if action['action'] == 'drill':
+                    if action.get('zone') not in ['ap-south-1a', 'ap-south-1b'] or action.get('scenario') not in (
+                            'crash','overload','bad-release','flapping','limited','timeout','reset','partition','blackout',
+                            'deadlock','serialization','persistent','pool','read-only','full','switch','split-brain',
+                            'lag','lost-ack','duplicate','conflict'):
+                        return reply(400, {'error':'Unknown drill or zone.'}, origin)
+                    action = {k:action[k] for k in ['action','scenario','zone']}
+                elif action['action'] == 'traffic':
                     if action.get('zone') not in ['ap-south-1a', 'ap-south-1b'] or type(action.get('count')) is not int or not 1 <= action['count'] <= 20:
                         return reply(400, {'error': 'Choose a Mumbai zone and 1–20 requests.'}, origin)
                     action = {k:action[k] for k in ['action','zone','count']}

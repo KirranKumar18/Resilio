@@ -30,13 +30,16 @@ def save(state, previous):
     table.put_item(**args)
     return state
 
-def status(state, fleet):
+def status(state, fleet, database=False):
     readings = []
-    if state.get('status') in ['starting','running'] and fleet:
+    sql = {}
+    if state.get('status') in ['starting','running'] and (fleet or database):
         try:
-            response = functions.invoke(FunctionName=os.environ['ROUTER_FUNCTION'], Payload=json.dumps({'__labProbe': True}).encode())
+            response = functions.invoke(FunctionName=os.environ['ROUTER_FUNCTION'], Payload=json.dumps({'__labProbe': True, 'database':database}).encode())
             if response.get('FunctionError'): raise RuntimeError('Probe function failed')
-            readings = json.loads(response['Payload'].read()).get('nodes', [])
+            snapshot = json.loads(response['Payload'].read())
+            readings = snapshot.get('nodes', [])
+            sql = snapshot.get('database') or {}
         except Exception:
             readings = []
     nodes = []
@@ -45,10 +48,97 @@ def status(state, fleet):
         nodes.append({'instanceId':i['InstanceId'], 'zone':i['Placement']['AvailabilityZone'], 'region':REGION,
                       'state':i['State']['Name'], 'healthy':probe.get('healthy') if i['State']['Name']=='running' else False,
                       'latencyMs':probe.get('latencyMs'), 'memoryMiB':probe.get('memoryMiB'),
-                      'checkedAt':probe.get('checkedAt')})
+                      'signal':probe.get('signal'), 'checkedAt':probe.get('checkedAt')})
     return {'status':state.get('status','off'), 'deadline':state.get('deadline'), 'startedAt':state.get('startedAt'),
             'fault':state.get('fault'), 'lastError':state.get('lastError'), 'nodes':nodes,
+            'watch':state.get('watch'), 'history':state.get('history', []), 'sql':sql,
             'databaseFailover':False, 'shutdownMinutes':240}
+
+def watch_session(state, fleet, now, recovery):
+    """One bounded snapshot per scheduled tick. Never restart running nodes on ambiguous signals."""
+    fault = state.get('fault')
+    prior = state.get('watch') or {}
+    findings = {}
+    def flag(key, title, action):
+        findings[key] = {'title':title, 'action':action}
+    db = None
+    try:
+        db = recovery.describe(recovery.database_id)
+    except Exception:
+        pass
+    db_state = db.get('DBInstanceStatus') if db else 'unknown'
+    report = status(state, fleet, database=db_state == 'available')
+    sql = report['sql']
+    if db_state != 'available':
+        action = 'Check RDS events. Keep the primary intact and verify SQL before resuming traffic.'
+        if db_state == 'stopped' and now + 600 < state['deadline']:
+            try:
+                rds.start_db_instance(DBInstanceIdentifier=recovery.database_id)
+                action = 'Start requested for the existing primary. Waiting for SQL readiness.'
+            except Exception:
+                action = 'Start failed. Check RDS events and permissions. The watchdog will retry.'
+        flag('database', 'RDS · ' + db_state, action)
+    if not sql.get('connected'):
+        flag('sql', 'PostgreSQL · ' + sql.get('reason', 'unconfirmed'), 'Check the direct SQL probe before changing servers or promoting a copy.')
+    else:
+        if sql.get('readonly'):
+            flag('readonly', 'PostgreSQL is read-only', 'Keep writes on hold. Verify the active writer and permissions.')
+        if sql.get('capacity') and sql['connections'] >= .8 * sql['capacity']:
+            flag('connections', 'Connection usage ≥ 80%', 'Pause test traffic and inspect idle sessions and pool sizes.')
+        if sql.get('blocked'):
+            flag('locks', 'Queries waiting on locks', 'Inspect blocking transactions before cancelling anything.')
+        if sql.get('slow'):
+            flag('slow', 'Active queries over 3 seconds', 'Reduce load and inspect query plans.')
+        previous = prior.get('deadlocks')
+        if previous is not None and sql.get('deadlocks', 0) > previous:
+            flag('deadlock', 'New PostgreSQL deadlocks', 'Review transaction order and retry only aborted operations.')
+    if db and db.get('BackupRetentionPeriod') == 0:
+        flag('backup', 'Automated backups disabled', 'Do not run deletion drills. Review the backup policy.')
+    elif db and db_state == 'available' and db.get('BackupRetentionPeriod') and now - state.get('startedAt',now) > 1200:
+        latest = db.get('LatestRestorableTime')
+        if not latest or now - latest.timestamp() > 1200:
+            flag('backup', 'Restore point missing or over 20 minutes old', 'Check backup progress before relying on a restore.')
+    for zone in ('ap-south-1a','ap-south-1b'):
+        group = [n for n in report['nodes'] if n['zone']==zone]
+        if len(group) != 1:
+            flag(zone, zone + ' · unexpected server count', 'Check inventory and lab tags before replacing a server.')
+            continue
+        node = group[0]
+        demo = fault and fault['instanceId']==node['instanceId']
+        waiting = demo and now < fault['restoreAt']
+        if node['healthy'] is True and not waiting:
+            if demo:
+                state = {**state, 'fault':None}
+            if (node.get('latencyMs') or 0) >= 1500:
+                flag(zone+'-latency', zone + ' · slow readiness check', 'Reduce traffic and compare server and database latency.')
+            continue
+        reason = node['state'] if node['state']!='running' else node.get('signal') or 'probe unconfirmed'
+        action = 'Waiting for readiness. Check application and database health before intervening.'
+        if waiting:
+            action = 'Timed server drill. Recovery starts at the saved deadline.'
+        elif node['state']=='stopped':
+            try:
+                ec2.start_instances(InstanceIds=[node['instanceId']])
+                action = 'Start requested. Waiting for the application and database check.'
+            except Exception:
+                action = 'Start failed. The watchdog will retry while the session is active.'
+        flag(zone, zone + ' · ' + reason, action)
+    history = state.get('history', [])
+    old = prior.get('findings', {})
+    for key, finding in findings.items():
+        finding['since'] = old.get(key, {}).get('since', now)
+    for key, finding in old.items():
+        if key not in findings:
+            # Missing telemetry must never close an incident as recovered.
+            if ((key in ('locks','slow','connections','readonly','deadlock') and not sql.get('connected'))
+                    or (key=='backup' and (not db or db_state!='available'))
+                    or (key.endswith('-latency') and key[:-8] in findings)
+                    or (key=='database' and not sql.get('connected'))):
+                findings[key] = {**finding, 'action':'Waiting for a fresh confirming reading.'}
+            else:
+                history = [{**finding,'ended':now}, *history][:20]
+    return {**state, 'history':history, 'watch':{'at':now, 'database':db_state, 'sql':sql,
+            'deadlocks':sql.get('deadlocks',prior.get('deadlocks')), 'findings':findings}}
 
 def stop_resources(state, fleet):
     errors = []
@@ -88,6 +178,11 @@ def handler(event, context):
     current = json.loads(json.dumps(current, default=lambda n: int(n)))
     state = {k:v for k,v in current.items() if k!='pk'}
     action = event.get('action', 'tick')
+    if action == 'drill':
+        payload = {'__drill': True, 'scenario':event.get('scenario'), 'zone':event.get('zone')}
+        result = functions.invoke(FunctionName=os.environ['ROUTER_FUNCTION'], Payload=json.dumps(payload).encode())
+        if result.get('FunctionError'): raise RuntimeError('Drill failed')
+        return json.loads(result['Payload'].read())
     recovery = Recovery(rds, table, functions, os.environ['DATABASE_ID'], os.environ['ROUTER_FUNCTION'], state)
     if action == 'db-status': return recovery.status()
     if action in ['db-failover','db-pitr','db-checkout']:
@@ -129,7 +224,7 @@ def handler(event, context):
         if state.get('status') in ['starting','running','stopping']:
             # Repeat requests never extend an active deadline or race shutdown.
             return status(state, fleet)
-        state = save({'status':'starting', 'startedAt':now, 'deadline':now+14400, 'fault':None}, current)
+        state = save({'status':'starting', 'startedAt':now, 'deadline':now+14400, 'fault':None, 'history':state.get('history',[])}, current)
         return status(state, fleet)
     if action == 'stop':
         state = save({**state, 'status':'stopping', 'fault':None}, current)
@@ -138,7 +233,8 @@ def handler(event, context):
         if state.get('status')!='running' or now>=int(state.get('deadline',0)): raise ValueError('Start a running session first')
         target = event.get('instanceId')
         health = status(state, fleet)
-        if target not in [n['instanceId'] for n in health['nodes']]: raise ValueError('Unknown lab server')
+        if target not in [n['instanceId'] for n in health['nodes'] if n['healthy']]: raise ValueError('Unknown or unhealthy lab server')
+        if recovery.read().get('phase') not in [None,'complete','failed']: raise ValueError('Database drill active')
         if not any(n['instanceId']!=target and n['healthy'] for n in health['nodes']): raise ValueError('Another healthy server is required')
         if state.get('fault'): raise ValueError('Restore the existing fault first')
         state = save({**state, 'fault':{'instanceId':target,'restoreAt':min(now+120,int(state['deadline']))}}, current)
@@ -148,9 +244,8 @@ def handler(event, context):
         fault = state.get('fault')
         if fault and state.get('status')=='running' and now<int(state.get('deadline',0)):
             target=next((i for i in fleet if i['InstanceId']==fault['instanceId']),None)
+            state=save({**state,'fault':{**fault,'restoreAt':now}},current)
             if target and target['State']['Name']=='stopped': ec2.start_instances(InstanceIds=[target['InstanceId']])
-            elif target and target['State']['Name']=='stopping': return status(state,fleet)
-            state=save({**state,'fault':None},current)
         return status(state,fleet)
     if action != 'tick': raise ValueError('Unsupported lab action')
     if not state:
@@ -163,12 +258,7 @@ def handler(event, context):
         if state.get('status')=='stopping': state=stop_resources(state,fleet)
         elif state.get('status')=='starting': state=start_resources(state,fleet)
         elif state.get('status')=='running':
-            fault=state.get('fault')
-            for i in fleet:
-                if i['State']['Name']=='stopped' and (not fault or i['InstanceId']!=fault['instanceId'] or now>=int(fault['restoreAt'])):
-                    ec2.start_instances(InstanceIds=[i['InstanceId']])
-            if fault and now>=int(fault['restoreAt']) and any(i['InstanceId']==fault['instanceId'] and i['State']['Name']=='running' for i in fleet):
-                state={**state,'fault':None}
+            state=watch_session(state,fleet,now,recovery)
         elif state.get('status')=='off':
             # Also enforce stop after RDS's automatic restart following seven stopped days.
             state=stop_resources(state,fleet)

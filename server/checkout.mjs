@@ -17,6 +17,18 @@ function existingOrder(row, order) {
 }
 
 export async function checkout(db, body, requestId) {
+  // Only retry PostgreSQL's explicit abort signals. An unknown commit outcome
+  // must be reconciled via the same request key, never a new order.
+  for (let attempt = 0; ; attempt++) {
+    try { return await placeOrder(db, body, requestId); }
+    catch (error) {
+      if (attempt >= 2 || !['40P01', '40001'].includes(error.code)) throw error;
+      await new Promise(resolve => setTimeout(resolve, 20 + Math.random() * 50 * 2 ** attempt));
+    }
+  }
+}
+
+async function placeOrder(db, body, requestId) {
   let parsed;
   try { parsed = JSON.parse(body); } catch { throw new InputError('Invalid JSON.'); }
   const order = validateOrder(parsed);

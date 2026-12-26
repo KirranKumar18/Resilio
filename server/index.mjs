@@ -16,7 +16,14 @@ export async function handler(event, context) {
   const start = Date.now();
   const method = event.requestContext?.http?.method || event.httpMethod;
   const path = event.rawPath || event.path;
-  if (event.__labProbe === true && !method) return { nodes: await inspectNodes() };
+  if (event.__labProbe === true && !method) {
+    const [nodes, database] = await Promise.all([inspectNodes(), event.database ? databaseProbe() : undefined]);
+    return { nodes, database };
+  }
+  if (event.__drill === true && !method) {
+    const { runDrill } = await import('./drills.mjs');
+    return runDrill(event.scenario, event.zone);
+  }
   if (event.__labTraffic === true && !method) return generateZoneTraffic(event.zone, event.count, undefined, undefined, event.unavailableZones || []);
   if (event.__dbRecovery === true && !method) {
     const { databaseRecovery } = await import('./database-recovery.mjs');
@@ -83,5 +90,24 @@ export async function handler(event, context) {
   } finally {
     recordRequest(path, status, Date.now() - start);
     console.log(JSON.stringify({ event: 'request', method, path, status, durationMs: Date.now() - start }));
+  }
+}
+
+async function databaseProbe() {
+  try {
+    const { rows: [row] } = await getPool().query(`
+      SELECT deadlocks::int, current_setting('transaction_read_only') = 'on' AS readonly,
+        (SELECT count(*)::int FROM pg_stat_activity WHERE datname = current_database()
+          AND wait_event_type = 'Lock' AND query_start < now() - interval '2 seconds') AS blocked,
+        (SELECT count(*)::int FROM pg_stat_activity WHERE datname = current_database()
+          AND state = 'active' AND query_start < now() - interval '3 seconds') AS slow,
+        (SELECT count(*)::int FROM pg_stat_activity WHERE backend_type = 'client backend') AS connections,
+        current_setting('max_connections')::int AS capacity
+      FROM pg_stat_database WHERE datname = current_database()`);
+    return row ? { connected: true, ...row } : { connected: false };
+  } catch (error) {
+    const reason = { '53300': 'connection limit', '28P01': 'authentication', '28000': 'authentication',
+      '57014': 'query timeout', '57P03': 'starting up' }[error.code] || 'probe failed';
+    return { connected: false, reason };
   }
 }

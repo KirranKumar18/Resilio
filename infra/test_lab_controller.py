@@ -104,4 +104,37 @@ class ShutdownTests(unittest.TestCase):
         with patch.object(self.ec2,'stop_instances',side_effect=RuntimeError('temporary')):self.lab.handler({'action':'tick'},None)
         self.assertEqual(self.table.item['status'],'stopping');self.assertEqual(self.db.stops,0)
 
+    def tick(self, sql=None, ready=True, now=1000):
+        body={'nodes':[{'zone':'ap-south-1a','healthy':ready},{'zone':'ap-south-1b','healthy':True}],
+              'database':sql or {'connected':True}}
+        with patch.object(self.probe,'invoke',return_value={'Payload':io.BytesIO(json.dumps(body).encode())}), patch.object(self.lab.time,'time',return_value=now):
+            self.lab.handler({'action':'tick'},None)
+        return self.table.item['watch']['findings']
+    def test_running_is_not_ready_and_missing_data_is_not_recovery(self):
+        self.active(fault={'instanceId':'i-a','restoreAt':999})
+        result=self.tick({'connected':True,'connections':80,'capacity':100,'blocked':1,'slow':1,'readonly':True,'deadlocks':1},False)
+        self.assertTrue({'connections','locks','slow','readonly','ap-south-1a'} <= result.keys())
+        self.assertIsNotNone(self.table.item['fault'])
+        self.assertIn('locks',self.tick({'connected':False},False,1060))
+        self.assertIn('deadlock',self.tick({'connected':True,'deadlocks':2},True,1120))
+        self.assertIsNone(self.table.item['fault'])
+        self.assertTrue(any(e['since']==1000 and e['ended']==1120 for e in self.table.item['history']))
+        self.assertFalse(self.ec2.stopped)
+    def test_database_restarts_only_if_stopped_with_time_remaining(self):
+        self.active(deadline=1300);self.db.state='stopped'
+        self.assertIn('database',self.tick({'connected':False}))
+        self.assertEqual(self.db.starts,0)
+        self.active();self.tick({'connected':False})
+        self.assertEqual(self.db.starts,1)
+        self.db.state='available'
+        self.assertIn('database',self.tick({'connected':False}))
+        self.assertNotIn('database',self.tick())
+    def test_controller_drill_cannot_mutate_session_or_resources(self):
+        self.active()
+        with patch.object(self.probe,'invoke',return_value={'Payload':io.BytesIO(b'{"simulated":true}')}) as call:
+            self.lab.handler({'action':'drill','scenario':'lag','zone':'ap-south-1a','__dbRecovery':True},None)
+            self.assertEqual(json.loads(call.call_args.kwargs['Payload']),{'__drill':True,'scenario':'lag','zone':'ap-south-1a'})
+        self.assertEqual(self.table.item['version'],1)
+        self.assertFalse(self.ec2.stopped or self.ec2.started or self.db.starts or self.db.stops)
+
 if __name__=='__main__':unittest.main()

@@ -22,6 +22,19 @@ class MonitorLabTests(unittest.TestCase):
         return {'rawPath':'/api/lab','requestContext':{'http':{'method':method}},'headers':{'origin':'https://example.test','content-type':'application/json',**({'authorization':'Bearer test-token-which-is-long-enough'} if authorized else {})},'body':json.dumps(body or {})}
     def test_unauthenticated_cannot_control_servers(self):
         self.assertEqual(self.m.handler(self.event({'action':'start'},False),None)['statusCode'],401);self.assertFalse(self.sent)
+    def test_drill_whitelist_authentication_and_input_filter(self):
+        payload={'action':'drill','scenario':'crash','zone':'ap-south-1a'}
+        self.assertEqual(self.m.handler(self.event(payload,False),None)['statusCode'],401)
+        for bad in [{'scenario':'terminate'},{'zone':'other'}]:
+            self.assertEqual(self.m.handler(self.event({**payload,**bad}),None)['statusCode'],400)
+        catalog=json.loads((Path(__file__).parents[1]/'src/monitoring/scenarios.json').read_text())
+        for item in catalog:
+            payload['scenario']=item['id']
+            self.assertEqual(self.m.handler(self.event({**payload,'host':'override'}),None)['statusCode'],200)
+            self.assertEqual(self.sent[-1],payload)
+    def test_api_failure_does_not_confirm_a_database_crash(self):
+        with patch.object(self.m.urllib.request,'urlopen',side_effect=TimeoutError()):
+            self.assertEqual(self.m.health()[0]['database'],'unconfirmed')
     def test_watchdog_and_unknown_actions_not_exposed_to_browser(self):
         for action in ['tick','terminate','extend','anything']:
             self.assertEqual(self.m.handler(self.event({'action':action}),None)['statusCode'],400)

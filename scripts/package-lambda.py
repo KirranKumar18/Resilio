@@ -5,7 +5,7 @@ import zipfile
 Path('.deploy').mkdir(exist_ok=True)
 destination = sys.argv[1] if len(sys.argv) > 1 else '.deploy/site-api.zip'
 with zipfile.ZipFile(destination, 'w', zipfile.ZIP_DEFLATED) as archive:
-    for name in ['index.mjs', 'db.mjs', 'order.mjs', 'checkout.mjs', 'static.mjs', 'monitor.mjs', 'secrets.mjs',
+    for name in ['index.mjs', 'drills.mjs', 'db.mjs', 'order.mjs', 'checkout.mjs', 'static.mjs', 'monitor.mjs', 'secrets.mjs',
                  'diagnostic.mjs', 'demo.mjs', 'cluster.mjs', 'cloud-router.mjs', 'database-recovery.mjs', 'package.json', 'global-bundle.pem']:
         archive.write(Path('server') / name, name)
     for path in Path('server/node_modules').rglob('*'):
