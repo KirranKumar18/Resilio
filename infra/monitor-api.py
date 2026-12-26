@@ -258,7 +258,10 @@ def handler(event, context):
                 elif action['action'] == 'traffic':
                     if action.get('zone') not in ['ap-south-1a', 'ap-south-1b'] or type(action.get('count')) is not int or not 1 <= action['count'] <= 20:
                         return reply(400, {'error': 'Choose a Mumbai zone and 1–20 requests.'}, origin)
-                    action = {k:action[k] for k in ['action','zone','count']}
+                    if any(type(action.get(k, 1)) is not int or not 1 <= action.get(k, 1) <= limit
+                           for k, limit in [('rate',20), ('concurrency',4)]):
+                        return reply(400, {'error': 'Invalid traffic limits.'}, origin)
+                    action = {k:action[k] for k in ['action','zone','count','rate','concurrency'] if k in action}
                 else:
                     action = {k:v for k,v in action.items() if k in ['action','instanceId']}
             invocation = boto3.client('lambda').invoke(FunctionName=os.environ['LAB_FUNCTION'], Payload=json.dumps(action).encode())

@@ -67,6 +67,15 @@ class ShutdownTests(unittest.TestCase):
         self.lab.handler({'action':'stop'},None)
         self.assertEqual(self.table.item['status'],'stopping')
         self.assertEqual(self.table.lease['token'],'other')
+    def test_load_rejects_stale_or_unsafe_database_readings(self):
+        action={'action':'traffic','zone':'ap-south-1a','count':5}
+        for watch in [{'at':800,'findings':{}},{'at':990,'findings':{'locks':{}}}]:
+            self.active(watch=watch)
+            with self.assertRaises(ValueError):self.lab.handler(action,None)
+        self.active()
+        for cap in [{'rate':4},{'concurrency':5},{'concurrency':True}]:
+            with self.assertRaises(ValueError):self.lab.handler({**action,**cap},None)
+        self.assertFalse(self.table.lease)
     def test_start_sets_exactly_four_hours_and_repeat_does_not_extend(self):
         self.lab.handler({'action':'start'},None);self.assertEqual(self.table.item['deadline'],15400)
         with patch.object(self.lab.time,'time',return_value=2000):self.lab.handler({'action':'start'},None)

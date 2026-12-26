@@ -24,7 +24,7 @@ export async function handler(event, context) {
     const { runDrill } = await import('./drills.mjs');
     return runDrill(event.scenario, event.zone);
   }
-  if (event.__labTraffic === true && !method) return generateZoneTraffic(event.zone, event.count, undefined, undefined, event.unavailableZones || []);
+  if (event.__labTraffic === true && !method) return generateZoneTraffic(event.zone, event.count, undefined, undefined, event.unavailableZones || [], undefined, event);
   if (event.__dbRecovery === true && !method) {
     const { databaseRecovery } = await import('./database-recovery.mjs');
     return databaseRecovery(event);

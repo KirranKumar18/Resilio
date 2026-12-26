@@ -55,6 +55,8 @@ class MonitorLabTests(unittest.TestCase):
         self.assertFalse(self.sent)
         self.assertEqual(self.m.handler(self.event(payload),None)['statusCode'],200)
         self.assertEqual(self.sent,[{'action':'traffic','zone':'ap-south-1b','count':10}])
+        for cap in [{'rate':21},{'concurrency':False},{'concurrency':0},{'concurrency':5}]:
+            self.assertEqual(self.m.handler(self.event({**payload,**cap}),None)['statusCode'],400)
     def test_live_traffic_is_authenticated_and_aggregates_actual_log_counts(self):
         event=self.event(method='GET'); event['rawPath']='/api/traffic'
         messages=[{'ZoneARequests':2,'ZoneBRequests':5,'ReroutedRequests':3,'UnavailableRequests':1},

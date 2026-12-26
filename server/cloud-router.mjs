@@ -26,6 +26,7 @@ export function backends(raw = process.env.LAB_BACKENDS) {
     return { ip: b.ip, zone: b.zone };
   });
   if (nodes[0].ip === nodes[1].ip || nodes[0].zone === nodes[1].zone) throw new Error('Duplicate failure domain');
+  if (nodes.some(n => n.zone !== zones[n.ip === '10.42.11.10' ? 0 : 1])) throw new Error('Incorrect zone mapping');
   return nodes;
 }
 export function nodeRequest(node, path, method = 'GET', body = '', headers = {}, timeout = 4000) {
@@ -109,16 +110,20 @@ function countResult(traffic, preferredZone, actualZone) {
   if (preferredZone !== actualZone) traffic.rerouted++;
 }
 
-export async function generateZoneTraffic(zone, count, nodes = backends(), send = nodeRequest, excluded = [], tracker = availability) {
+export async function generateZoneTraffic(zone, count, nodes = backends(), send = nodeRequest, excluded = [], tracker = availability, { concurrency = 4, rate } = {}) {
   const target = nodes.find(n => n.zone === zone);
   if (!target || !Number.isInteger(count) || count < 1 || count > 20) throw new Error('Invalid zone or request count');
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 4 ||
+      (rate !== undefined && (!Number.isInteger(rate) || rate < count || rate > 20))) throw new Error('Invalid traffic limits');
   const ordered = [target, ...nodes.filter(n => n.zone !== zone)];
   const traffic = emptyTraffic();
   let successful = 0, failed = 0, totalMs = 0;
   const durationsMs = [];
   const start = performance.now();
-  for (let offset = 0; offset < count; offset += 4) {
-    await Promise.all(Array.from({ length: Math.min(4, count - offset) }, async () => {
+  for (let offset = 0; offset < count; offset += concurrency) {
+    if (performance.now() - start > 9000 || failed) break;
+    await Promise.all(Array.from({ length: Math.min(concurrency, count - offset) }, async (_, index) => {
+      if (rate) await new Promise(resolve => setTimeout(resolve, Math.max(0, (offset + index) * 1000 / rate - (performance.now() - start))));
       const began = performance.now();
       const result = await dispatch(ordered, '/api/products', 'GET', '', {}, true, 2000, send, tracker, excluded);
       countResult(traffic, zone, result.zone);
@@ -129,8 +134,8 @@ export async function generateZoneTraffic(zone, count, nodes = backends(), send 
     }));
   }
   recordTraffic(traffic);
-  return { zone, attempted: count, successful, failed, durationsMs, servedByZone: traffic.servedByZone,
-    rerouted: traffic.rerouted, averageMs: Math.round(totalMs / count), elapsedMs: Math.round(performance.now() - start) };
+  return { zone, attempted: durationsMs.length, successful, failed, durationsMs, servedByZone: traffic.servedByZone,
+    rerouted: traffic.rerouted, averageMs: Math.round(totalMs / durationsMs.length), elapsedMs: Math.round(performance.now() - start) };
 }
 let next = 0;
 export async function routeCloud(event, nodes = backends(), send = nodeRequest, tracker = availability) {

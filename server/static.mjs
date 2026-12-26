@@ -9,7 +9,7 @@ const types = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascr
 export async function serveStatic(path, method) {
   if (!['GET', 'HEAD'].includes(method)) return { statusCode: 405, body: 'Method not allowed' };
   let file;
-  try { file = resolve(root, '.' + decodeURIComponent(['/', '/monitor', '/monitor/', '/monitor/database-recovery', '/monitor/database-recovery/'].includes(path) ? '/index.html' : path)); }
+  try { file = resolve(root, '.' + decodeURIComponent(['/', '/monitor', '/monitor/', '/monitor/database-recovery', '/monitor/database-recovery/', '/monitor/fault-lab', '/monitor/fault-lab/'].includes(path) ? '/index.html' : path)); }
   catch { return { statusCode: 400, body: 'Invalid path' }; }
   if (!file.startsWith(resolve(root) + sep)) return { statusCode: 404, body: 'Not found' };
   try {

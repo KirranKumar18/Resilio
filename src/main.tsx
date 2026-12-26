@@ -6,6 +6,6 @@ import { Dashboard } from './monitoring/Dashboard';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {['/monitor', '/monitor/database-recovery'].includes(window.location.pathname.replace(/\/$/, '')) ? <Dashboard /> : <App />}
+    {['/monitor', '/monitor/database-recovery', '/monitor/fault-lab'].includes(window.location.pathname.replace(/\/$/, '')) ? <Dashboard /> : <App />}
   </StrictMode>,
 );

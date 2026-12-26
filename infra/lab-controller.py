@@ -196,6 +196,14 @@ def handler(event, context):
         zone, count = event.get('zone'), event.get('count')
         if type(count) is not int or not 1 <= count <= 20 or zone not in ['ap-south-1a', 'ap-south-1b']:
             raise ValueError('Invalid zone or request count')
+        limits = {k:event[k] for k in ['rate','concurrency'] if k in event}
+        if any(type(limits.get(k,1)) is not int or not 1 <= limits.get(k,1) <= limit
+               for k,limit in [('rate',20),('concurrency',4)]) or count > limits.get('rate',20):
+            raise ValueError('Invalid traffic limits')
+        watch = state.get('watch') or {}
+        if watch and (now - watch['at'] >= 150 or
+                      {'database','sql','connections','readonly','slow','locks'} & watch['findings'].keys()):
+            raise ValueError('Check watchdog before applying load')
         if state.get('status') != 'running' or now + 15 >= int(state.get('deadline', 0)):
             raise ValueError('An active session is required')
         fault_target = (state.get('fault') or {}).get('instanceId')
@@ -210,7 +218,7 @@ def handler(event, context):
                        ExpressionAttributeValues={':now':now})
         try:
             result = functions.invoke(FunctionName=os.environ['ROUTER_FUNCTION'], Payload=json.dumps({
-                '__labTraffic':True,'zone':zone,'count':count,'unavailableZones':excluded}).encode())
+                '__labTraffic':True,'zone':zone,'count':count,'unavailableZones':excluded,**limits}).encode())
             if result.get('FunctionError'): raise RuntimeError('Traffic test failed')
             return json.loads(result['Payload'].read())
         finally:
