@@ -1,4 +1,6 @@
-# Resilio e-commerce demo
+# Resilio distributed systems lab
+
+Open the [Fault lab](https://qhxgmluy4ilebprnyhf4hs2tnu0tzwxv.lambda-url.ap-south-1.on.aws/monitor/fault-lab) to run isolated simulations, or [Nodes & traffic](https://qhxgmluy4ilebprnyhf4hs2tnu0tzwxv.lambda-url.ap-south-1.on.aws/monitor#cloud-nodes) for real AWS checks. See [failure coverage and operating limits](infra/FAULT-LAB.md) before testing.
 
 Cloud Phase 1 runs two Docker application servers in different Mumbai Availability Zones. The dashboard shows real cloud health, browser render completion, per-zone test traffic, server failure controls and a four-hour session timer. See [the deployment guide](infra/PHASE1-README.md). The separate laptop Kubernetes deployment is paused; its configuration is preserved in `k8s/` for later use.
 
@@ -12,7 +14,7 @@ Monitoring: https://ap-south-1.console.aws.amazon.com/cloudwatch/home?region=ap-
 
 Custom dashboard: https://zqz0qajvzc.execute-api.ap-south-1.amazonaws.com/monitor
 
-The AWS dashboard password is stored locally in `.deploy/dashboard-access.txt`. It is separate from your AWS credentials. The monitoring Lambda reads CloudWatch metrics, alarm states and history. Its authenticated `/api/lab` route controls only the lab session and the two tagged EC2 servers through a dedicated controller. The cloud server graph checks actual app responses; CloudWatch charts can lag by several minutes. Browser polling pauses while the tab is hidden; the AWS shutdown watchdog continues independently. Authenticated reads consume metered AWS API requests.
+The AWS dashboard password is stored locally in `.deploy/dashboard-access.txt`. It is separate from your AWS credentials. The monitoring Lambda reads CloudWatch metrics, alarm states and history. Its authenticated `/api/lab` route controls the lab session, two tagged EC2 servers, traffic tests and isolated simulations through a dedicated controller. CloudWatch charts can lag by several minutes. Browser polling pauses while the tab is hidden. The AWS shutdown watchdog continues independently. Authenticated reads consume metered AWS API requests.
 
 For a local Docker deployment:
 
@@ -41,6 +43,10 @@ The deployment uses Mumbai (`ap-south-1`):
 The application has two Availability Zones in one region; the shared database still has one copy and no failover. This remains a demonstration rather than a production availability guarantee. The database has encrypted storage, deletion protection and one-day automated backups. A separate minute-by-minute watchdog stops the two app servers and then RDS when the four-hour session expires. Disks, backups and small supporting-service costs can remain while stopped. The original database stack retains its bucket and snapshots its database on deletion; deletion protection must be deliberately disabled before removing the database.
 
 ## Monitoring
+
+Open [CloudTrail](https://qhxgmluy4ilebprnyhf4hs2tnu0tzwxv.lambda-url.ap-south-1.on.aws/monitor/cloudtrail) for recent management activity. The dashboard shows selected changes to the two Mumbai EC2 nodes, the primary and recovery databases, and the three Resilio Lambda functions. Select a day in India time or use the rolling 24-hour window. Expand a row for the API name and event ID. An accepted request can still fail later, so verify the outcome in the health dashboard.
+
+The approved [read-only policy](infra/cloudtrail-policy.json) allows the monitoring role to look up account event history in Mumbai. The authenticated backend restricts displayed resources to the inventory in [audit_history.py](infra/audit_history.py). Update this inventory when replacing a server. It excludes raw payloads and personal identity fields, caches filtered results for a minute per warm process, and marks scans as partial after eight pages or an unreadable event. Use [AWS event history](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html) for the full regional record. The dashboard does not log SQL statements, customer orders or local Fault Lab simulations in CloudTrail. No trail, delivery bucket or event data store is required.
 
 The `Resilio` CloudWatch dashboard shows website health, API invocations/errors/duration and PostgreSQL CPU/connections/free memory/free storage. A scheduled public HTTPS probe checks `/api/health` every five minutes. This endpoint runs `SELECT 1`, so an unhealthy database makes the health check fail.
 

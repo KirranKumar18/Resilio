@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import time
+import uuid
 import urllib.request
 import boto3
 from concurrent.futures import ThreadPoolExecutor
@@ -74,7 +75,8 @@ def reply(status, body, origin):
 
 def health():
     started = time.monotonic()
-    result = {'website': 'unavailable', 'api': 'unavailable', 'database': 'unavailable'}
+    # A failed router or unreachable EC2 node gives no direct evidence about PostgreSQL.
+    result = {'website': 'unavailable', 'api': 'unavailable', 'database': 'unconfirmed'}
     def website_check():
         try:
             with urllib.request.urlopen(os.environ['WEBSITE'].rstrip('/') + '/', timeout=15) as r:
@@ -213,6 +215,20 @@ def handler(event, context):
         return reply(204, {}, origin)
     if method == 'POST' and event.get('rawPath') == '/api/cluster-report':
         return reply(410, {'error': 'Local Kubernetes reporting is paused.'}, origin)
+    if method == 'GET' and event.get('rawPath') == '/api/cloudtrail':
+        if not hmac.compare_digest(headers.get('authorization','').removeprefix('Bearer '), os.environ['DASHBOARD_TOKEN']):
+            return reply(401, {'error':'The dashboard password is incorrect.'}, origin)
+        params = event.get('queryStringParameters') or {}
+        if set(params)-{'day'}:
+            return reply(400, {'error':'Only a date filter is supported.'}, origin)
+        try:
+            from audit_history import history
+            return reply(200, history(params.get('day','')), origin)
+        except ValueError:
+            return reply(400, {'error':'Choose a date within the last 90 days.'}, origin)
+        except Exception as error:
+            print(json.dumps({'event':'cloudtrail_lookup_error','type':type(error).__name__}))
+            return reply(503, {'error':'CloudTrail history unavailable. Retry shortly or use the AWS console.'}, origin)
     if method == 'GET' and event.get('rawPath') == '/api/billing':
         if not hmac.compare_digest(headers.get('authorization', '').removeprefix('Bearer '), os.environ['DASHBOARD_TOKEN']):
             return reply(401, {'error': 'The dashboard password is incorrect.'}, origin)
@@ -245,18 +261,42 @@ def handler(event, context):
                 if len(raw) > 2048 or not headers.get('content-type', '').startswith('application/json'):
                     return reply(400, {'error': 'Send a small JSON lab action.'}, origin)
                 action = json.loads(raw)
-                if not isinstance(action, dict) or action.get('action') not in ['start','stop','fault','restore','traffic']:
+                if not isinstance(action, dict) or action.get('action') not in ['start','stop','fault','restore','traffic','drill','trace']:
                     return reply(400, {'error': 'Unsupported lab action.'}, origin)
-                if action['action'] == 'traffic':
+                if action['action'] == 'trace':
+                    if (action.get('zone') not in ('ap-south-1a','ap-south-1b') or
+                            action.get('mode') not in ('demo','live') or type(action.get('fault')) is not bool):
+                        return reply(400, {'error':'Invalid experiment settings.'}, origin)
+                    action = {k:action[k] for k in ('action','zone','mode','fault')}
+                    action['traceId'] = uuid.uuid4().hex
+                    began = time.monotonic()
+                elif action['action'] == 'drill':
+                    if action.get('zone') not in ['ap-south-1a', 'ap-south-1b'] or action.get('scenario') not in (
+                            'crash','overload','bad-release','flapping','limited','timeout','reset','partition','blackout',
+                            'deadlock','serialization','persistent','pool','read-only','full','switch','split-brain',
+                            'lag','lost-ack','duplicate','conflict'):
+                        return reply(400, {'error':'Unknown drill or zone.'}, origin)
+                    action = {k:action[k] for k in ['action','scenario','zone']}
+                elif action['action'] == 'traffic':
                     if action.get('zone') not in ['ap-south-1a', 'ap-south-1b'] or type(action.get('count')) is not int or not 1 <= action['count'] <= 20:
                         return reply(400, {'error': 'Choose a Mumbai zone and 1–20 requests.'}, origin)
-                    action = {k:action[k] for k in ['action','zone','count']}
+                    if any(type(action.get(k, 1)) is not int or not 1 <= action.get(k, 1) <= limit
+                           for k, limit in [('rate',20), ('concurrency',4)]):
+                        return reply(400, {'error': 'Invalid traffic limits.'}, origin)
+                    action = {k:action[k] for k in ['action','zone','count','rate','concurrency'] if k in action}
                 else:
                     action = {k:v for k,v in action.items() if k in ['action','instanceId']}
             invocation = boto3.client('lambda').invoke(FunctionName=os.environ['LAB_FUNCTION'], Payload=json.dumps(action).encode())
             body = json.loads(invocation['Payload'].read())
             if invocation.get('FunctionError'):
                 return reply(409, {'error': 'Lab action could not complete. Refresh health and try again; the AWS watchdog continues to enforce shutdown.'}, origin)
+            if action['action'] == 'trace':
+                if body.get('error'):
+                    return reply(409, {'error':body['error']}, origin)
+                if body.get('traceId') != action['traceId']:
+                    return reply(502, {'error':'Experiment trace could not be verified.'}, origin)
+                body['monitorMs'] = round((time.monotonic()-began)*1000, 2)
+                print(json.dumps({'event':'lab_monitor','traceId':action['traceId'],'ms':body['monitorMs']}))
             return reply(200, body, origin)
         except (ValueError, TypeError):
             return reply(400, {'error': 'Invalid lab action.'}, origin)

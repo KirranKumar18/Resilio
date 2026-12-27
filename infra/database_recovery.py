@@ -81,7 +81,9 @@ class Recovery:
                  'restoreRequested':False, 'restoreStartedAt':None, 'failoverStartedAt':None, 'attempts':0, 'claimUntil':0}
         if checkout:
             fresh['checkoutRequested'] = True
-        self.save(job, **fresh)
+        # Keep the version for optimistic locking, but never inherit a previous
+        # checkout request, verification receipt or completion flag.
+        self.save({'version': job['version']} if job else {}, **fresh)
         return self.status()
 
     def belongs(self, db, job):

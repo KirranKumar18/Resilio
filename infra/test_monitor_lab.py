@@ -22,6 +22,40 @@ class MonitorLabTests(unittest.TestCase):
         return {'rawPath':'/api/lab','requestContext':{'http':{'method':method}},'headers':{'origin':'https://example.test','content-type':'application/json',**({'authorization':'Bearer test-token-which-is-long-enough'} if authorized else {})},'body':json.dumps(body or {})}
     def test_unauthenticated_cannot_control_servers(self):
         self.assertEqual(self.m.handler(self.event({'action':'start'},False),None)['statusCode'],401);self.assertFalse(self.sent)
+    def test_audit_requires_auth_and_limits_inputs(self):
+        event={**self.event(method='GET',authorized=False),'rawPath':'/api/cloudtrail'}
+        self.assertEqual(self.m.handler(event,None)['statusCode'],401)
+        event['headers']=self.event()['headers']
+        event['queryStringParameters']={'region':'other'}
+        self.assertEqual(self.m.handler(event,None)['statusCode'],400)
+        event['queryStringParameters']={}
+        with patch.dict(sys.modules,{'audit_history':types.SimpleNamespace(history=lambda day:{'events':[]})}):
+            self.assertEqual(self.m.handler(event,None)['statusCode'],200)
+        event['requestContext']['http']['method']='POST'
+        self.assertEqual(self.m.handler(event,None)['statusCode'],404)
+    def test_experiment_envelope(self):
+        payload={'action':'trace','zone':'ap-south-1a','mode':'live','fault':True}
+        self.assertEqual(self.m.handler(self.event(payload,False),None)['statusCode'],401)
+        for bad in [{'mode':'other'},{'zone':'other'},{'fault':1}]:
+            self.assertEqual(self.m.handler(self.event({**payload,**bad}),None)['statusCode'],400)
+        self.assertFalse(self.sent)
+        self.assertEqual(self.m.handler(self.event({**payload,'host':'foreign','traceId':'fake'}),None)['statusCode'],502)
+        sent=self.sent[-1]
+        self.assertEqual(len(sent.pop('traceId')),32)
+        self.assertEqual(sent,payload)
+    def test_drill_whitelist_authentication_and_input_filter(self):
+        payload={'action':'drill','scenario':'crash','zone':'ap-south-1a'}
+        self.assertEqual(self.m.handler(self.event(payload,False),None)['statusCode'],401)
+        for bad in [{'scenario':'terminate'},{'zone':'other'}]:
+            self.assertEqual(self.m.handler(self.event({**payload,**bad}),None)['statusCode'],400)
+        catalog=json.loads((Path(__file__).parents[1]/'src/monitoring/scenarios.json').read_text())
+        for item in catalog:
+            payload['scenario']=item['id']
+            self.assertEqual(self.m.handler(self.event({**payload,'host':'override'}),None)['statusCode'],200)
+            self.assertEqual(self.sent[-1],payload)
+    def test_api_failure_does_not_confirm_a_database_crash(self):
+        with patch.object(self.m.urllib.request,'urlopen',side_effect=TimeoutError()):
+            self.assertEqual(self.m.health()[0]['database'],'unconfirmed')
     def test_watchdog_and_unknown_actions_not_exposed_to_browser(self):
         for action in ['tick','terminate','extend','anything']:
             self.assertEqual(self.m.handler(self.event({'action':action}),None)['statusCode'],400)
@@ -42,6 +76,8 @@ class MonitorLabTests(unittest.TestCase):
         self.assertFalse(self.sent)
         self.assertEqual(self.m.handler(self.event(payload),None)['statusCode'],200)
         self.assertEqual(self.sent,[{'action':'traffic','zone':'ap-south-1b','count':10}])
+        for cap in [{'rate':21},{'concurrency':False},{'concurrency':0},{'concurrency':5}]:
+            self.assertEqual(self.m.handler(self.event({**payload,**cap}),None)['statusCode'],400)
     def test_live_traffic_is_authenticated_and_aggregates_actual_log_counts(self):
         event=self.event(method='GET'); event['rawPath']='/api/traffic'
         messages=[{'ZoneARequests':2,'ZoneBRequests':5,'ReroutedRequests':3,'UnavailableRequests':1},

@@ -67,6 +67,15 @@ class ShutdownTests(unittest.TestCase):
         self.lab.handler({'action':'stop'},None)
         self.assertEqual(self.table.item['status'],'stopping')
         self.assertEqual(self.table.lease['token'],'other')
+    def test_load_rejects_stale_or_unsafe_database_readings(self):
+        action={'action':'traffic','zone':'ap-south-1a','count':5}
+        for watch in [{'at':800,'findings':{}},{'at':990,'findings':{'locks':{}}}]:
+            self.active(watch=watch)
+            with self.assertRaises(ValueError):self.lab.handler(action,None)
+        self.active()
+        for cap in [{'rate':4},{'concurrency':5},{'concurrency':True}]:
+            with self.assertRaises(ValueError):self.lab.handler({**action,**cap},None)
+        self.assertFalse(self.table.lease)
     def test_start_sets_exactly_four_hours_and_repeat_does_not_extend(self):
         self.lab.handler({'action':'start'},None);self.assertEqual(self.table.item['deadline'],15400)
         with patch.object(self.lab.time,'time',return_value=2000):self.lab.handler({'action':'start'},None)
@@ -103,5 +112,54 @@ class ShutdownTests(unittest.TestCase):
         self.active(deadline=1000)
         with patch.object(self.ec2,'stop_instances',side_effect=RuntimeError('temporary')):self.lab.handler({'action':'tick'},None)
         self.assertEqual(self.table.item['status'],'stopping');self.assertEqual(self.db.stops,0)
+
+    def tick(self, sql=None, ready=True, now=1000):
+        body={'nodes':[{'zone':'ap-south-1a','healthy':ready},{'zone':'ap-south-1b','healthy':True}],
+              'database':sql or {'connected':True}}
+        with patch.object(self.probe,'invoke',return_value={'Payload':io.BytesIO(json.dumps(body).encode())}), patch.object(self.lab.time,'time',return_value=now):
+            self.lab.handler({'action':'tick'},None)
+        return self.table.item['watch']['findings']
+    def test_running_is_not_ready_and_missing_data_is_not_recovery(self):
+        self.active(fault={'instanceId':'i-a','restoreAt':999})
+        result=self.tick({'connected':True,'connections':80,'capacity':100,'blocked':1,'slow':1,'readonly':True,'deadlocks':1},False)
+        self.assertTrue({'connections','locks','slow','readonly','ap-south-1a'} <= result.keys())
+        self.assertIsNotNone(self.table.item['fault'])
+        self.assertIn('locks',self.tick({'connected':False},False,1060))
+        self.assertIn('deadlock',self.tick({'connected':True,'deadlocks':2},True,1120))
+        self.assertIsNone(self.table.item['fault'])
+        self.assertTrue(any(e['since']==1000 and e['ended']==1120 for e in self.table.item['history']))
+        self.assertFalse(self.ec2.stopped)
+    def test_database_restarts_only_if_stopped_with_time_remaining(self):
+        self.active(deadline=1300);self.db.state='stopped'
+        self.assertIn('database',self.tick({'connected':False}))
+        self.assertEqual(self.db.starts,0)
+        self.active();self.tick({'connected':False})
+        self.assertEqual(self.db.starts,1)
+        self.db.state='available'
+        self.assertIn('database',self.tick({'connected':False}))
+        self.assertNotIn('database',self.tick())
+    def test_controller_drill_cannot_mutate_session_or_resources(self):
+        self.active()
+        with patch.object(self.probe,'invoke',return_value={'Payload':io.BytesIO(b'{"simulated":true}')}) as call:
+            self.lab.handler({'action':'drill','scenario':'lag','zone':'ap-south-1a','__dbRecovery':True},None)
+            self.assertEqual(json.loads(call.call_args.kwargs['Payload']),{'__drill':True,'scenario':'lag','zone':'ap-south-1a'})
+        self.assertEqual(self.table.item['version'],1)
+        self.assertFalse(self.ec2.stopped or self.ec2.started or self.db.starts or self.db.stops)
+    def test_experiment_checks_session_and_releases_traffic_lease(self):
+        payload={'action':'trace','zone':'ap-south-1a','mode':'live','fault':True,'traceId':'a'*32}
+        self.assertIn('error',self.lab.handler(payload,None))
+        self.active()
+        self.assertIn('error',self.lab.handler(payload,None))
+        self.assertFalse(self.table.lease)
+        self.tick()
+        with patch.object(self.probe,'invoke',side_effect=RuntimeError('timeout')):
+            with self.assertRaises(RuntimeError):self.lab.handler(payload,None)
+        self.assertEqual(self.table.lease['expiresAt'],1000)
+        self.table.lease={'expiresAt':1010}
+        self.assertIn('error',self.lab.handler(payload,None))
+        with patch.object(self.probe,'invoke',return_value={'Payload':io.BytesIO(json.dumps({'traceId':payload['traceId']}).encode())}):
+            result=self.lab.handler({**payload,'mode':'demo'},None)
+            self.assertIn('controllerMs',result)
+        self.assertEqual(self.table.lease,{'expiresAt':1010})
 
 if __name__=='__main__':unittest.main()

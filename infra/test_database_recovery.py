@@ -63,6 +63,11 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse(self.rds.reboots)
         self.start();self.table.item.update(phase='cleanup');self.rds.clone={'DBInstanceIdentifier':RESTORE_ID,'DBInstanceStatus':'available','TagList':[]}
         self.step(1001);self.assertFalse(self.rds.deletes);self.assertEqual(self.table.item['phase'],'failed')
+    def test_new_restore_does_not_inherit_checkout_or_receipts(self):
+        self.table.item={'version':5,'phase':'complete','checkoutRequested':True,'checkoutVerified':True,'orderId':'previous'}
+        self.start()
+        self.assertEqual(self.table.item['version'],6)
+        self.assertFalse({'checkoutRequested','checkoutVerified','orderId'} & self.table.item.keys())
     def test_checkout_waits_for_copy_access_and_requires_persisted_order_before_cleanup(self):
         with patch('database_recovery.time.time',return_value=1000):self.job.start('pitr',checkout=True)
         self.step(1001)

@@ -1,0 +1,23 @@
+[
+  {"id":"crash","group":"Servers","title":"Application crash","detail":"The preferred server refuses connections. Check failover and readiness before rejoining."},
+  {"id":"overload","group":"Servers","title":"Overloaded server","detail":"The app returns HTTP 503. Route reads away while the server recovers."},
+  {"id":"bad-release","group":"Servers","title":"Broken catalog response","detail":"An HTTP 200 response contains an invalid catalog. Check that the router rejects it."},
+  {"id":"flapping","group":"Servers","title":"Unstable restart","detail":"A restarted app responds before its database connection is ready. Keep traffic away until it passes."},
+  {"id":"limited","group":"Servers","title":"Request throttling","detail":"The service returns HTTP 429. Respect its limit without multiplying requests."},
+  {"id":"timeout","group":"Network","title":"Upstream timeout","detail":"The first request times out. Check the retry limit and the alternate route."},
+  {"id":"reset","group":"Network","title":"Connection reset","detail":"A connection closes mid-request. Retry the read on the other server."},
+  {"id":"partition","group":"Network","title":"Regional isolation model","detail":"Treat the selected Mumbai zone as an unreachable region and test read routing. Both zones still share a real AWS Region."},
+  {"id":"blackout","group":"Network","title":"Both routes unavailable","detail":"Both paths fail. Stop retries, reject traffic safely and probe again after cooldown."},
+  {"id":"deadlock","group":"Database","title":"Transaction deadlock","detail":"PostgreSQL aborts a conflicting order. Retry the operation with the original key."},
+  {"id":"serialization","group":"Database","title":"Concurrent write conflict","detail":"Two transactions conflict. Retry a serialization failure with bounded backoff."},
+  {"id":"persistent","group":"Database","title":"Repeated deadlocks","detail":"Exhaust the retry budget and check that no order was confirmed prematurely."},
+  {"id":"pool","group":"Database","title":"No free connections","detail":"The database rejects a connection. Retain the pending order until capacity returns."},
+  {"id":"read-only","group":"Database","title":"Read-only writer","detail":"A write hits a read-only database. Hold the order until the writer is available."},
+  {"id":"full","group":"Database","title":"Storage full","detail":"An insert fails for lack of disk space. Avoid a retry loop and resume after space is restored."},
+  {"id":"switch","group":"Orders","title":"Database switch","detail":"Queue synthetic orders during a writer change. Check the new writer before draining the queue."},
+  {"id":"split-brain","group":"Orders","title":"Two competing writers","detail":"Fence the old writer with a version number and reject stale writes during promotion."},
+  {"id":"lag","group":"Orders","title":"Stale recovery copy","detail":"Prevent promotion while the copy lacks a confirmed order. Reconcile before replay."},
+  {"id":"lost-ack","group":"Orders","title":"Lost order confirmation","detail":"The database commits but the response is lost. Replay the key and check for a single receipt."},
+  {"id":"duplicate","group":"Orders","title":"Duplicate delivery","detail":"Deliver a checkout message twice. Verify that both deliveries share a single receipt."},
+  {"id":"conflict","group":"Orders","title":"Reused key with changed cart","detail":"Protect the first order when a different request arrives with its key."}
+]

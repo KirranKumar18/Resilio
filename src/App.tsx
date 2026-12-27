@@ -8,6 +8,7 @@ import { Hero } from './components/Hero';
 import { ProductCard } from './components/ProductCard';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { fetchProducts } from './api';
+import './storefront-v2.css';
 import type { CartItem, Category, Product, SortOption } from './types';
 
 const CART_STORAGE_KEY = 'resilio_cart_v1';
@@ -31,16 +32,16 @@ function readInitialCart(): CartItem[] {
   }
 }
 
-export function App() {
+export function App({ design = 'v1', preview }: {design?:'v1'|'v2'; preview?:Product[]}) {
   const renderReported = useRef(false);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [isLoadingProducts, setIsLoadingProducts] = useState(true);
+  const [products, setProducts] = useState<Product[]>(preview ?? []);
+  const [isLoadingProducts, setIsLoadingProducts] = useState(!preview);
   const [productsError, setProductsError] = useState<string | null>(null);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
-  const [activeCategory, setActiveCategory] = useState<Category>(readInitialCategory);
+  const [activeCategory, setActiveCategory] = useState<Category>(() => preview ? 'All' : readInitialCategory());
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('featured');
-  const [cart, setCart] = useState<CartItem[]>(readInitialCart);
+  const [cart, setCart] = useState<CartItem[]>(() => preview ? [] : readInitialCart());
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [detailState, setDetailState] = useState<{
@@ -50,6 +51,7 @@ export function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    if (preview) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 15000);
     let active = true;
@@ -63,7 +65,7 @@ export function App() {
   }, [catalogAttempt]);
 
   useEffect(() => {
-    if (isLoadingProducts || productsError || renderReported.current || document.hidden) return;
+    if (preview || isLoadingProducts || productsError || renderReported.current || document.hidden) return;
     let cancelled = false;
     const started = performance.now();
     const visibleImages = Array.from(document.images).filter(img =>
@@ -87,6 +89,7 @@ export function App() {
   }, [isLoadingProducts, productsError]);
 
   useEffect(() => {
+    if (preview) return;
     try {
       window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
     } catch {
@@ -95,6 +98,7 @@ export function App() {
   }, [cart]);
 
   useEffect(() => {
+    if (preview) return;
     const url = new URL(window.location.href);
     if (activeCategory === 'All') {
       url.searchParams.delete('category');
@@ -199,7 +203,7 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAFAF8] text-[#141413]">
+    <div data-design={design} inert={!!preview} className="min-h-screen bg-[#FAFAF8] text-[#141413]">
       <a
         href="#catalog"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-sm focus:bg-[#141413] focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-[#FAFAF8]"
@@ -208,6 +212,7 @@ export function App() {
       </a>
 
       <Header
+        preview={!!preview}
         activeCategory={activeCategory}
         onSelectCategory={setActiveCategory}
         searchQuery={searchQuery}

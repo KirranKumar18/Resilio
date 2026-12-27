@@ -14,6 +14,7 @@ monitor = source[:start] + source[end:]
 compile(monitor, 'index.py', 'exec')
 with ZipFile(deploy / 'dashboard-update-monitor.zip', 'w', ZIP_DEFLATED) as archive:
     archive.writestr('index.py', monitor)
+    archive.write('infra/audit_history.py','audit_history.py')
 with ZipFile(deploy / 'dashboard-update-controller.zip', 'w', ZIP_DEFLATED) as archive:
     archive.write('infra/lab-controller.py', 'index.py')
     archive.write('infra/database_recovery.py', 'database_recovery.py')

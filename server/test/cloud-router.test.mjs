@@ -3,6 +3,22 @@ import assert from 'node:assert/strict';
 import { backends, routeCloud, inspectNodes, generateZoneTraffic } from '../cloud-router.mjs';
 const nodes = [{ ip: '10.42.11.10', zone: 'ap-south-1a' }, { ip: '10.42.12.10', zone: 'ap-south-1b' }];
 const event = (method = 'GET', path = '/api/products') => ({ rawPath: path, requestContext: { http: { method } }, headers: {} });
+test('load limits reject unsafe values and report the exact partial batch on failure', async () => {
+  let active = 0, peak = 0;
+  const send = async () => {
+    active++; peak = Math.max(peak, active);
+    await new Promise(resolve => setTimeout(resolve,5));
+    active--;
+    return {statusCode:429};
+  };
+  const run = limits => generateZoneTraffic(nodes[0].zone,5,nodes,send,[],new Map(),limits);
+  for (const limits of [{concurrency:5},{concurrency:0},{rate:4},{rate:21}]) await assert.rejects(run(limits));
+  const result = await run({concurrency:2,rate:10});
+  assert.equal(peak,1);
+  assert.equal(result.attempted,2);
+  assert.equal(result.failed,2);
+  assert.equal(result.durationsMs.length,2);
+});
 test('router stays off without configured cloud nodes and rejects arbitrary destinations', async () => {
   assert.deepEqual(backends(''), []);
   assert.throws(() => backends(JSON.stringify([{ ip: '169.254.169.254', zone: 'ap-south-1a' }, nodes[1]])));

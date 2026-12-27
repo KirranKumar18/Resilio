@@ -1,0 +1,40 @@
+/* Opt-in design. The catalog, cart and checkout share the same React tree. */
+[data-design=v2]{--pine:#143d34;--linen:#f8f5ec;--gold:#edbd70;background:var(--linen);color:var(--pine)}
+[data-design=v2] header{background:var(--linen);border-color:#d7d8ce}
+[data-design=v2] header>div,[data-design=v2] #catalog{max-width:1330px}
+[data-design=v2] header a{font-family:Georgia,serif;font-size:23px;letter-spacing:.09em;color:var(--pine)}
+[data-design=v2] #store-search,[data-design=v2] header button[aria-label^='Open shopping']{border-radius:24px}
+[data-design=v2] header button[aria-label^='Open shopping']{background:var(--pine);color:#fff}
+[data-design=v2] header button[aria-label^='Open shopping'] span{color:#fff}
+[data-design=v2] #top{background:var(--pine);border:0}
+[data-design=v2] #top>div{max-width:1450px;gap:0;padding:0;grid-template-columns:46% 54%;align-items:stretch}
+[data-design=v2] #top>div>div{grid-column:auto}
+[data-design=v2] #top>div>div:first-child{padding:clamp(32px,4.6vw,76px);align-self:center}
+[data-design=v2] #top>div>div:last-child>div{height:100%;border:0;border-radius:0}
+[data-design=v2] #top img{height:100%;object-fit:cover}
+[data-design=v2] #top h1{font:normal clamp(44px,5.4vw,82px)/1.02 Georgia,serif;letter-spacing:-.046em;color:var(--linen);margin:18px 0}
+[data-design=v2] #top p{color:#dae8de}
+[data-design=v2] #top p:first-child{color:var(--gold);letter-spacing:.2em}
+[data-design=v2] #top a{background:var(--gold);color:#1f321e;border-radius:30px}
+[data-design=v2] #top button{color:var(--linen);border-color:#829b88;border-radius:30px}
+[data-design=v2] #top a:hover,[data-design=v2] #top button:hover{background:var(--linen);color:var(--pine)}
+[data-design=v2] #top dl{border-color:#517066}
+[data-design=v2] #top dt{color:#b9d3c9}
+[data-design=v2] #top dd{color:white}
+[data-design=v2] #catalog{padding-top:36px}
+[data-design=v2] #catalog-heading{font:normal 40px/1.1 Georgia,serif;letter-spacing:-.04em;color:var(--pine)}
+[data-design=v2] #catalog article>div:first-child{border-radius:14px;border:0}
+[data-design=v2] #catalog article h3{color:var(--pine);font-weight:600}
+@media(max-width:850px){
+ [data-design=v2] #top>div{grid-template-columns:1fr}
+ [data-design=v2] #top>div>div:first-child{padding:32px 22px}
+ [data-design=v2] #top img{max-height:360px}
+ [data-design=v2] #top h1{max-width:510px}
+ [data-design=v2] #top dl{margin-top:22px}
+ [data-design=v2] header>div{gap:8px}
+ [data-design=v2] header a{font-size:17px}
+ [data-design=v2] #store-search{width:clamp(88px,30vw,180px)}
+ [data-design=v2] header>div>div:last-child{gap:5px}
+ [data-design=v2] header button[aria-label^='Open shopping']{gap:3px;padding:0 8px}
+}
+@media(max-width:380px){[data-design=v2] header button[aria-label^='Open shopping'] span:first-of-type{display:none}}
