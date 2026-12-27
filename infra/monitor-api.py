@@ -215,6 +215,20 @@ def handler(event, context):
         return reply(204, {}, origin)
     if method == 'POST' and event.get('rawPath') == '/api/cluster-report':
         return reply(410, {'error': 'Local Kubernetes reporting is paused.'}, origin)
+    if method == 'GET' and event.get('rawPath') == '/api/cloudtrail':
+        if not hmac.compare_digest(headers.get('authorization','').removeprefix('Bearer '), os.environ['DASHBOARD_TOKEN']):
+            return reply(401, {'error':'The dashboard password is incorrect.'}, origin)
+        params = event.get('queryStringParameters') or {}
+        if set(params)-{'day'}:
+            return reply(400, {'error':'Only a date filter is supported.'}, origin)
+        try:
+            from audit_history import history
+            return reply(200, history(params.get('day','')), origin)
+        except ValueError:
+            return reply(400, {'error':'Choose a date within the last 90 days.'}, origin)
+        except Exception as error:
+            print(json.dumps({'event':'cloudtrail_lookup_error','type':type(error).__name__}))
+            return reply(503, {'error':'CloudTrail history unavailable. Retry shortly or use the AWS console.'}, origin)
     if method == 'GET' and event.get('rawPath') == '/api/billing':
         if not hmac.compare_digest(headers.get('authorization', '').removeprefix('Bearer '), os.environ['DASHBOARD_TOKEN']):
             return reply(401, {'error': 'The dashboard password is incorrect.'}, origin)

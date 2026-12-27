@@ -44,6 +44,10 @@ The application has two Availability Zones in one region; the shared database st
 
 ## Monitoring
 
+Open [CloudTrail](https://qhxgmluy4ilebprnyhf4hs2tnu0tzwxv.lambda-url.ap-south-1.on.aws/monitor/cloudtrail) for recent management activity. The dashboard shows selected changes to the two Mumbai EC2 nodes, the primary and recovery databases, and the three Resilio Lambda functions. Select a day in India time or use the rolling 24-hour window. Expand a row for the API name and event ID. An accepted request can still fail later, so verify the outcome in the health dashboard.
+
+The approved [read-only policy](infra/cloudtrail-policy.json) allows the monitoring role to look up account event history in Mumbai. The authenticated backend restricts displayed resources to the inventory in [audit_history.py](infra/audit_history.py). Update this inventory when replacing a server. It excludes raw payloads and personal identity fields, caches filtered results for a minute per warm process, and marks scans as partial after eight pages or an unreadable event. Use [AWS event history](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events.html) for the full regional record. The dashboard does not log SQL statements, customer orders or local Fault Lab simulations in CloudTrail. No trail, delivery bucket or event data store is required.
+
 The `Resilio` CloudWatch dashboard shows website health, API invocations/errors/duration and PostgreSQL CPU/connections/free memory/free storage. A scheduled public HTTPS probe checks `/api/health` every five minutes. This endpoint runs `SELECT 1`, so an unhealthy database makes the health check fail.
 
 CloudWatch alarms cover failed health probes, API exceptions, handled API 5xx errors, and low database memory/storage or sustained high CPU. Alarm states are visible in AWS; no email/SMS destination is configured. Logs retain request metadata, not order bodies; API and probe logs expire after 14 days.

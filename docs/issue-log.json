@@ -334,5 +334,13 @@
     "tried": "Open a pull request for the tested Mumbai fault lab branch.",
     "cause": "GitHub returned HTTP 403 because the integration did not have access to that action.",
     "solution": "Opened pull request 1 using the signed-in GitHub CLI. No integration permissions were changed."
+  },
+  {
+    "id": "RES-043",
+    "date": "27 December 2026",
+    "title": "The monitoring role lacked CloudTrail lookup access",
+    "tried": "Check whether the dashboard could read existing AWS management events in Mumbai.",
+    "cause": "The AWS permission simulator showed that the monitoring role had no permission to look up those events.",
+    "solution": "Added the approved read-only lookup permission for Mumbai. The simulator allowed that lookup and denied creating a trail, stopping logging and looking up events in Hyderabad."
   }
 ]

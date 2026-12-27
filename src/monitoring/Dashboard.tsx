@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Activity, ArrowUpRight, Bell, Check, ChevronRight, CircleHelp, Database, ExternalLink,
-  Globe, Layers3, LayoutDashboard, LockKeyhole, LogOut, RefreshCw, Server, ShieldCheck, TriangleAlert, Wallet } from 'lucide-react';
+  Globe, History, Layers3, LayoutDashboard, LockKeyhole, LogOut, RefreshCw, Server, ShieldCheck, TriangleAlert, Wallet } from 'lucide-react';
 import type { Metric, MonitorData } from './types';
+import { CloudTrail } from './CloudTrail';
 import { FaultLab } from './FaultLab';
 import { CloudLab, type Lab } from './CloudLab';
 import { Billing } from './Billing';
@@ -53,6 +54,7 @@ function Chart({ metric, color }: { metric?: Metric; color: string }) {
 }
 
 export function Dashboard() {
+  const auditPage = window.location.pathname.replace(/\/$/, '') === '/monitor/cloudtrail';
   const drillPage = window.location.pathname.replace(/\/$/, '') === '/monitor/fault-lab';
   const [lab, setLab] = useState<Lab | null>(null);
   const databasePage = window.location.pathname.replace(/\/$/, '') === '/monitor/database-recovery';
@@ -62,7 +64,7 @@ export function Dashboard() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [auto, setAuto] = useState(true);
-  const [tab, setTab] = useState(drillPage ? 'fault-lab' : databasePage ? 'database-recovery' : 'overview');
+  const [tab, setTab] = useState(auditPage ? 'cloudtrail' : drillPage ? 'fault-lab' : databasePage ? 'database-recovery' : 'overview');
   useEffect(() => { document.title = 'Resilio | Monitoring'; }, []);
   const load = useCallback(async (value: string) => {
     setBusy(true); setError('');
@@ -88,7 +90,8 @@ export function Dashboard() {
   function navigate(value: string) {
     if (value === 'database-recovery') { window.location.href = '/monitor/database-recovery'; return; }
     if (value === 'fault-lab') { window.location.href = '/monitor/fault-lab'; return; }
-    if (databasePage || drillPage) { window.location.href = `/monitor#${value}`; return; }
+    if (value === 'cloudtrail') { window.location.href = '/monitor/cloudtrail'; return; }
+    if (databasePage || drillPage || auditPage) { window.location.href = `/monitor#${value}`; return; }
     setTab(value); document.getElementById(value)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
   useEffect(() => {
@@ -137,12 +140,13 @@ export function Dashboard() {
         {data?.source === 'aws' && <button className={tab === 'cloud-nodes' ? 'selected' : ''} onClick={() => navigate('cloud-nodes')}><Layers3 size={18} />Nodes & traffic</button>}
         {(data?.source === 'aws' || drillPage) && <button className={drillPage ? 'selected' : ''} onClick={() => navigate('fault-lab')}><ShieldCheck size={18} />Fault lab</button>}
         {(data?.source === 'aws' || databasePage) && <button className={tab === 'database-recovery' ? 'selected' : ''} onClick={() => navigate('database-recovery')}><Database size={18} />Database recovery</button>}
+        {(data?.source === 'aws' || auditPage) && <button className={auditPage ? 'selected' : ''} onClick={() => navigate('cloudtrail')}><History size={18} />CloudTrail</button>}
         {billingEnabled && data?.source === 'aws' && <button className={tab === 'billing' ? 'selected' : ''} onClick={() => navigate('billing')}><Wallet size={18} />Billing</button>}
         <button className={tab === 'alerts' ? 'selected' : ''} onClick={() => navigate('alerts')}><Bell size={18} />Alerts {active.length > 0 && <b>{active.length}</b>}</button>
       </nav><div className="ops-sidebar-bottom"><p><ShieldCheck size={16} />{data?.source === 'aws' ? 'Cloud lab workspace' : 'Monitoring workspace'}</p><a href="/" target="_blank" rel="noreferrer"><ExternalLink size={16} />Open storefront</a><button onClick={logout}><LogOut size={16} />Sign out</button></div>
     </aside>
     <div className="ops-workarea"><header className="ops-topbar"><span>Resilio <ChevronRight size={14} /> Monitoring</span><span><span className="ops-dot" />{data?.source === 'aws' ? 'Mumbai region' : 'Local containers'}</span></header>
-      {drillPage ? <>{error && <p className="ops-error" role="alert">{error}</p>}<FaultLab endpoint={endpoint} token={token} connected={!!data && !error}/></> : databasePage ? <DatabaseRecovery endpoint={endpoint} token={token} /> : <main className="ops-main" id="overview"><div className="ops-page-heading"><div><h1>Store overview</h1><p>A live view of the services behind your storefront.</p></div><div className="ops-controls"><label><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} />Auto-refresh</label><button disabled={busy} onClick={() => void load(token)}><RefreshCw size={15} className={busy ? 'ops-spin' : ''} />Refresh</button></div></div>
+      {auditPage ? <CloudTrail endpoint={endpoint} token={token} /> : drillPage ? <>{error && <p className="ops-error" role="alert">{error}</p>}<FaultLab endpoint={endpoint} token={token} connected={!!data && !error}/></> : databasePage ? <DatabaseRecovery endpoint={endpoint} token={token} /> : <main className="ops-main" id="overview"><div className="ops-page-heading"><div><h1>Store overview</h1><p>A live view of the services behind your storefront.</p></div><div className="ops-controls"><label><input type="checkbox" checked={auto} onChange={e => setAuto(e.target.checked)} />Auto-refresh</label><button disabled={busy} onClick={() => void load(token)}><RefreshCw size={15} className={busy ? 'ops-spin' : ''} />Refresh</button></div></div>
         {error && <div className="ops-error ops-notice" role="alert">{error} {data && 'Showing the last successful reading.'}</div>}
         {stale && <div className="ops-error ops-notice">These readings are more than ten minutes old. Refresh to check the latest state.</div>}
         <section className={`ops-status-banner ${warning ? 'warning' : ''}`} aria-live="polite"><span className="ops-status-icon">{warning ? <TriangleAlert size={24} /> : <Activity size={24} />}</span><div><h2>{status}</h2><p>{data ? `${active.length ? `${active.length} active ${active.length === 1 ? 'alert' : 'alerts'}. ` : ''}${findings ? findings + ' watchdog findings. ' : ''}Last checked at ${time(data.collectedAt)}. ${data.source === 'aws' ? 'AWS metrics arrive in five-minute intervals.' : 'Readings are from your running containers.'}` : 'Fetching your services and metrics…'}</p></div><span className="ops-live"><span className="ops-dot" />{busy ? 'Updating' : error || stale ? 'Unconfirmed' : 'Connected'}</span></section>

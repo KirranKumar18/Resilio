@@ -22,6 +22,17 @@ class MonitorLabTests(unittest.TestCase):
         return {'rawPath':'/api/lab','requestContext':{'http':{'method':method}},'headers':{'origin':'https://example.test','content-type':'application/json',**({'authorization':'Bearer test-token-which-is-long-enough'} if authorized else {})},'body':json.dumps(body or {})}
     def test_unauthenticated_cannot_control_servers(self):
         self.assertEqual(self.m.handler(self.event({'action':'start'},False),None)['statusCode'],401);self.assertFalse(self.sent)
+    def test_audit_requires_auth_and_limits_inputs(self):
+        event={**self.event(method='GET',authorized=False),'rawPath':'/api/cloudtrail'}
+        self.assertEqual(self.m.handler(event,None)['statusCode'],401)
+        event['headers']=self.event()['headers']
+        event['queryStringParameters']={'region':'other'}
+        self.assertEqual(self.m.handler(event,None)['statusCode'],400)
+        event['queryStringParameters']={}
+        with patch.dict(sys.modules,{'audit_history':types.SimpleNamespace(history=lambda day:{'events':[]})}):
+            self.assertEqual(self.m.handler(event,None)['statusCode'],200)
+        event['requestContext']['http']['method']='POST'
+        self.assertEqual(self.m.handler(event,None)['statusCode'],404)
     def test_experiment_envelope(self):
         payload={'action':'trace','zone':'ap-south-1a','mode':'live','fault':True}
         self.assertEqual(self.m.handler(self.event(payload,False),None)['statusCode'],401)
